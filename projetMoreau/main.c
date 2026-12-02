@@ -16,6 +16,7 @@ int main(void) {
     socklen_t clilen;
     struct sockaddr_in srv, cli;
     char buf[512];
+    char player_name[64] = "";
 
 #ifdef REUSE
     int optval = 1;
@@ -96,10 +97,31 @@ int main(void) {
             break;
         }
 
+        if (strncmp(buf, "LOGIN:", 6) == 0) {
+            const char *pseudo = buf + 6;
+            snprintf(player_name, sizeof(player_name), "%s", pseudo);
+            printf("Joueur connecté : %s\n", player_name);
+
+            char welcome_user[600];
+            int len = snprintf(welcome_user, sizeof(welcome_user), "Bienvenue %s\n", player_name);
+            if (len > 0) {
+                write(c, welcome_user, (size_t)len);
+            }
+            continue;
+        }
+
         const char *reply = NULL;
         if (strcmp(buf, "STATE:LOGIN") == 0) {
             reply = "sur la page de login\n";
         } else if (strcmp(buf, "STATE:LOBBY") == 0) {
+            if (player_name[0] != '\0') {
+                char lobby_msg[600];
+                int len = snprintf(lobby_msg, sizeof(lobby_msg), "sur la page du lobby (%s)\n", player_name);
+                if (len > 0) {
+                    write(c, lobby_msg, (size_t)len);
+                }
+                continue;
+            }
             reply = "sur la page du lobby\n";
         } else if (strcmp(buf, "STATE:GAME") == 0) {
             reply = "sur la page de jeu\n";

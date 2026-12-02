@@ -1,6 +1,7 @@
 import socket
-from enum import Enum, auto
+from enum import Enum
 import pygame
+from states.login import LoginScreen
 
 HOST = "127.0.0.1"
 PORT = 6000
@@ -12,76 +13,25 @@ class GameState(Enum):
     GAME = "GAME"
 
 
-def handle_events(state: GameState) -> tuple[bool, GameState]:
-    running = True
-    for event in pygame.event.get():
-        if event.type == pygame.QUIT:
-            running = False
-        elif event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_ESCAPE:
-                running = False
-
-            elif event.key == pygame.K_1:
-                state = GameState.LOGIN
-            elif event.key == pygame.K_2:
-                state = GameState.LOBBY
-            elif event.key == pygame.K_3:
-                state = GameState.GAME
-    return running, state
-
-
-def send_state_to_server(sock: socket.socket, state: GameState) -> str:
-    message = f"STATE:{state.value}\n"
-    sock.sendall(message.encode("utf-8"))
-    reply = sock.recv(512).decode("utf-8").strip()
-    return reply
-
-
-def draw(
-    screen: pygame.Surface,
-    font: pygame.font.Font,
-    state: GameState,
-    server_msg: str,
-) -> None:
-    screen.fill((15, 18, 30))
-
-    labels = {
-        GameState.LOGIN: "Page de LOGIN (touche 1)",
-        GameState.LOBBY: "Page de LOBBY (touche 2)",
-        GameState.GAME: "En JEU (touche 3)",
-    }
-
-    lines = [
-        labels[state],
-        f"Serveur : {server_msg}",
-        "Touches : [1] LOGIN | [2] LOBBY | [3] GAME | [ECHAP] Quitter",
-    ]
-
-    y = 60
-    for line in lines:
-        surf = font.render(line, True, (240, 240, 240))
-        screen.blit(surf, (40, y))
-        y += 50
-
-    pygame.display.flip()
-
-
-def main() -> None:
+def main():
+    #----INIT---
     pygame.init()
-    screen = pygame.display.set_mode((960, 600))
-    pygame.display.set_caption("SpaceShipBattle")
+    screen = pygame.display.set_mode((800, 600))
+    pygame.display.set_caption("SpaceShipBattle") # small title of the screen
     clock = pygame.time.Clock()
     font = pygame.font.SysFont("arial", 28)
 
+    login_screen = LoginScreen()
+    state = GameState.LOGIN
+    username = ""
+    server_msg = "En attente..."
+
     client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server_msg = "Non connecté"
 
     try:
-        print(f"Connexion à {HOST}:{PORT}...")
         client_socket.connect((HOST, PORT))
-        print("Connecté !")
 
-        # Optionnel : lire un éventuel message d'accueil du serveur
+        # msg of welcom from the serv
         client_socket.settimeout(0.5)
         try:
             welcome = client_socket.recv(512).decode("utf-8").strip()
@@ -92,26 +42,57 @@ def main() -> None:
         finally:
             client_socket.settimeout(None)
 
-        state = GameState.LOGIN
-        last_sent_state: GameState | None = None
+        # send the state to the server
+        client_socket.sendall(f"STATE:{state.value}\n".encode("utf-8"))
+        reply = client_socket.recv(512).decode("utf-8").strip()
+        if reply:
+            server_msg = reply
 
         running = True
         while running:
             dt = clock.tick(60) / 1000.0
-            running, state = handle_events(state)
 
-            if state != last_sent_state:
-                server_msg = send_state_to_server(client_socket, state)
-                last_sent_state = state
+            # --- EVENT ---
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    running = False
+                elif state == GameState.LOGIN:
+                    submitted = login_screen.handle_event(event)
+                    if submitted:
+                        username = submitted
 
-            draw(screen, font, state, server_msg)
+                        client_socket.sendall(f"LOGIN:{username}\n".encode("utf-8"))
+                        client_socket.recv(512)
+
+                        state = GameState.LOBBY
+                        client_socket.sendall(f"STATE:{state.value}\n".encode("utf-8"))
+                        lobby_reply = client_socket.recv(512).decode("utf-8").strip()
+                        if lobby_reply:
+                            server_msg = lobby_reply
+
+            # ----UPDATE ---
+            if state == GameState.LOGIN:
+                login_screen.update(dt)
+
+            # ----DRAW ---
+            screen.fill((0, 0, 0))
+
+            if state == GameState.LOGIN:
+                login_screen.draw(screen, font)
+            elif state == GameState.LOBBY:
+                txt = font.render(f"LOBBY - {username}", True, (255, 255, 255))
+                screen.blit(txt, (50, 50))
+
+            srv_txt = font.render(f"Serveur : {server_msg}", True, (180, 210, 255))
+            screen.blit(srv_txt, (50, 120))
+
+            pygame.display.flip()
 
     except ConnectionRefusedError:
-        print("[Erreur] Connexion refusée : vérifie que le serveur C tourne et que le port est accessible.")
+        print("Connexion refusée : lance d'abord le serveur C sur le port 6000.")
     finally:
         client_socket.close()
         pygame.quit()
-        print("Fermeture propre du client.")
 
 
 if __name__ == "__main__":
