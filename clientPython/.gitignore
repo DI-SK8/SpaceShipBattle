@@ -1,0 +1,17 @@
+# Environnements virtuels
+.venv/
+
+# Bytecode et cache Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build / packaging Python
+build/
+dist/
+*.egg-info/
+
+# Logs et fichiers locaux
+*.log
+.env
+config.local.*

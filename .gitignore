@@ -1,0 +1,8 @@
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+id_rsa
+id_ed25519
