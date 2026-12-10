@@ -2,10 +2,23 @@ import socket
 from enum import Enum
 import pygame
 from states.login import LoginScreen
+from pathlib import Path
 
 HOST = "127.0.0.1"
 PORT = 6000
 
+pygame.init()
+pygame.font.init()
+
+screen = pygame.display.set_mode((1100, 700), pygame.RESIZABLE)
+
+BASE_DIR = Path(__file__).resolve().parent
+FONT_PATH = BASE_DIR / "asset" / "fonts" / "Iceland-Regular.ttf"
+
+title_font = pygame.font.Font(FONT_PATH, 48)
+ui_font = pygame.font.Font(FONT_PATH, 24)
+
+login_screen = LoginScreen(title_font, ui_font)
 
 class GameState(Enum):
     LOGIN = "LOGIN"
@@ -16,12 +29,12 @@ class GameState(Enum):
 def main():
     #----INIT---
     pygame.init()
-    screen = pygame.display.set_mode((800, 600))
+    screen = pygame.display.set_mode((1100, 700), pygame.RESIZABLE)
     pygame.display.set_caption("SpaceShipBattle") # small title of the screen
     clock = pygame.time.Clock()
     font = pygame.font.SysFont("arial", 28)
 
-    login_screen = LoginScreen()
+    login_screen = LoginScreen(title_font, ui_font)
     state = GameState.LOGIN
     username = ""
     server_msg = "En attente..."
@@ -83,8 +96,6 @@ def main():
                 txt = font.render(f"LOBBY - {username}", True, (255, 255, 255))
                 screen.blit(txt, (50, 50))
 
-            srv_txt = font.render(f"Serveur : {server_msg}", True, (180, 210, 255))
-            screen.blit(srv_txt, (50, 120))
 
             pygame.display.flip()
 
