@@ -69,9 +69,12 @@ def main():
                 elif state == GameState.LOGIN:
                     submitted = login_screen.handle_event(event)
                     if submitted:
-                        username = submitted
+                        username, password = submitted
 
-                        client_socket.sendall(f"LOGIN:{username}\n".encode("utf-8"))
+                        client_socket.sendall(f"PSEUDO:{username}\n".encode("utf-8"))
+                        client_socket.recv(512)
+
+                        client_socket.sendall(f"PASSWORD:{password}\n".encode("utf-8"))
                         client_socket.recv(512)
 
                         state = GameState.LOBBY
