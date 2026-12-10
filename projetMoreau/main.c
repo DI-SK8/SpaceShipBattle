@@ -16,7 +16,7 @@ int main(void) {
     socklen_t clilen;
     struct sockaddr_in srv, cli;
     char buf[512];
-    char player_name[64] = "";
+    char player_name[64];
 
 #ifdef REUSE
     int optval = 1;
@@ -53,92 +53,97 @@ int main(void) {
         return 1;
     }
 
-    printf("Serveur en attente de connexion sur le port 6000...\n");
-
-    clilen = sizeof(cli);
-    c = accept(s, (struct sockaddr *)&cli, &clilen);
-    if (c < 0) {
-        perror("error accept");
-        close(s);
-        return 1;
-    }
-
-    printf("Connexion from %s\n", inet_ntoa(cli.sin_addr));
-
-#if REVDNS
-    getnameinfo((struct sockaddr *)&cli, sizeof(cli),
-                namebuf, sizeof(namebuf),
-                portbuf, sizeof(portbuf),
-                0);
-    printf("Hostname : %s\n", namebuf);
-#endif
-
-    /* Message d'accueil */
-    const char *hello = "Hello from server\n";
-    write(c, hello, strlen(hello));
-
+    /* Boucle principale du serveur : reste actif en permanence */
     while (1) {
-        memset(buf, 0, sizeof(buf));
-        n = read(c, buf, sizeof(buf) - 1);
-        if (n <= 0) {
-            printf("Client déconnecté.\n");
-            break;
-        }
-        buf[n] = '\0';
+        printf("Serveur en attente de connexion sur le port 6000...\n");
 
-        size_t len_in = strlen(buf);
-        while (len_in > 0 && (buf[len_in - 1] == '\n' || buf[len_in - 1] == '\r')) {
-            buf[--len_in] = '\0';
-        }
-
-        if (strcmp(buf, "exit") == 0) {
-            const char *ok = "OK\n";
-            write(c, ok, strlen(ok));
-            break;
-        }
-
-        if (strncmp(buf, "LOGIN:", 6) == 0) {
-            const char *pseudo = buf + 6;
-            snprintf(player_name, sizeof(player_name), "%s", pseudo);
-            printf("Joueur connecté : %s\n", player_name);
-
-            char welcome_user[600];
-            int len = snprintf(welcome_user, sizeof(welcome_user), "Bienvenue %s\n", player_name);
-            if (len > 0) {
-                write(c, welcome_user, (size_t)len);
-            }
+        clilen = sizeof(cli);
+        c = accept(s, (struct sockaddr *)&cli, &clilen);
+        if (c < 0) {
+            perror("error accept");
             continue;
         }
 
-        const char *reply = NULL;
-        if (strcmp(buf, "STATE:LOGIN") == 0) {
-            reply = "sur la page de login\n";
-        } else if (strcmp(buf, "STATE:LOBBY") == 0) {
-            if (player_name[0] != '\0') {
-                char lobby_msg[600];
-                int len = snprintf(lobby_msg, sizeof(lobby_msg), "sur la page du lobby (%s)\n", player_name);
+        printf("Connexion from %s\n", inet_ntoa(cli.sin_addr));
+        player_name[0] = '\0';
+
+#if REVDNS
+        getnameinfo((struct sockaddr *)&cli, sizeof(cli),
+                    namebuf, sizeof(namebuf),
+                    portbuf, sizeof(portbuf),
+                    0);
+        printf("Hostname : %s\n", namebuf);
+#endif
+
+        /* Message d'accueil */
+        const char *hello = "Hello from server\n";
+        write(c, hello, strlen(hello));
+
+        while (1) {
+            memset(buf, 0, sizeof(buf));
+            n = read(c, buf, sizeof(buf) - 1);
+            if (n <= 0) {
+                printf("Client déconnecté.\n");
+                break;
+            }
+            buf[n] = '\0';
+
+            size_t len_in = strlen(buf);
+            while (len_in > 0 && (buf[len_in - 1] == '\n' || buf[len_in - 1] == '\r')) {
+                buf[--len_in] = '\0';
+            }
+
+            if (strcmp(buf, "exit") == 0) {
+                const char *ok = "OK\n";
+                write(c, ok, strlen(ok));
+                break;
+            }
+
+            if (strncmp(buf, "LOGIN:", 6) == 0) {
+                const char *pseudo = buf + 6;
+                snprintf(player_name, sizeof(player_name), "%s", pseudo);
+                printf("Joueur connecté : %s\n", player_name);
+
+                char welcome_user[600];
+                int len = snprintf(welcome_user, sizeof(welcome_user), "Bienvenue %s\n", player_name);
                 if (len > 0) {
-                    write(c, lobby_msg, (size_t)len);
+                    write(c, welcome_user, (size_t)len);
                 }
                 continue;
             }
-            reply = "sur la page du lobby\n";
-        } else if (strcmp(buf, "STATE:GAME") == 0) {
-            reply = "sur la page de jeu\n";
-        }
 
-        if (reply != NULL) {
-            write(c, reply, strlen(reply));
-        } else {
-            char response_msg[1024];
-            int len = snprintf(response_msg, sizeof(response_msg), "response from serv %s\n", buf);
-            if (len > 0) {
-                write(c, response_msg, (size_t)len);
+            const char *reply = NULL;
+            if (strcmp(buf, "STATE:LOGIN") == 0) {
+                reply = "sur la page de login\n";
+            } else if (strcmp(buf, "STATE:LOBBY") == 0) {
+                if (player_name[0] != '\0') {
+                    char lobby_msg[600];
+                    int len = snprintf(lobby_msg, sizeof(lobby_msg), "sur la page du lobby (%s)\n", player_name);
+                    if (len > 0) {
+                        write(c, lobby_msg, (size_t)len);
+                    }
+                    continue;
+                }
+                reply = "sur la page du lobby\n";
+            } else if (strcmp(buf, "STATE:GAME") == 0) {
+                reply = "sur la page de jeu\n";
+            }
+
+            if (reply != NULL) {
+                write(c, reply, strlen(reply));
+            } else {
+                char response_msg[1024];
+                int len = snprintf(response_msg, sizeof(response_msg), "response from serv %s\n", buf);
+                if (len > 0) {
+                    write(c, response_msg, (size_t)len);
+                }
             }
         }
+
+        /* On ferme uniquement le client, pas la socket d'écoute s */
+        close(c);
     }
 
-    close(c);
     close(s);
     return 0;
 }
