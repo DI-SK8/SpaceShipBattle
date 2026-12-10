@@ -31,7 +31,7 @@ class LoginScreen:
                 self.active_field = "password"
             elif self.button_rect.collidepoint(event.pos):
                 if self.username.strip() and self.password:
-                    return self.username.strip()
+                    return self.username.strip(), self.password
 
         elif event.type == pygame.KEYDOWN:
             if event.key == pygame.K_TAB:
@@ -43,7 +43,7 @@ class LoginScreen:
 
             elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                 if self.username.strip() and self.password:
-                    return self.username.strip()
+                    return self.username.strip(), self.password
 
             elif event.key == pygame.K_BACKSPACE:
                 if self.active_field == "username":
@@ -144,3 +144,15 @@ class LoginScreen:
         pass_text_rect = pass_surf.get_rect(midleft=(self.password_rect.x + 12, self.password_rect.centery))
         screen.blit(user_surf, user_text_rect)
         screen.blit(pass_surf, pass_text_rect)
+
+        # submit button
+        can_submit = bool(self.username.strip() and self.password)
+        btn_fill = neon_purple if can_submit else (48, 36, 70)
+        btn_text_color = (16, 14, 26) if can_submit else (180, 170, 200)
+
+        pygame.draw.rect(screen, btn_fill, self.button_rect, border_radius=8)
+        pygame.draw.rect(screen, neon_purple, self.button_rect, width=2, border_radius=8)
+
+        btn_surf = self.ui_font.render("Se connecter", True, btn_text_color)
+        btn_rect = btn_surf.get_rect(center=self.button_rect.center)
+        screen.blit(btn_surf, btn_rect)
