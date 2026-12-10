@@ -99,10 +99,10 @@ int main(void) {
                 break;
             }
 
-            if (strncmp(buf, "LOGIN:", 6) == 0) {
+            if (strncmp(buf, "PSEUDO:", 6) == 0) {
                 const char *pseudo = buf + 6;
                 snprintf(player_name, sizeof(player_name), "%s", pseudo);
-                printf("Joueur connecté : %s\n", player_name);
+                printf("pseudo : %s\n", player_name);
 
                 char welcome_user[600];
                 int len = snprintf(welcome_user, sizeof(welcome_user), "Bienvenue %s\n", player_name);
@@ -112,6 +112,18 @@ int main(void) {
                 continue;
             }
 
+            if (strncmp(buf, "PASSWORD:", 8) == 0) {
+                const char *pseudo = buf + 8;
+                snprintf(player_name, sizeof(player_name), "%s", pseudo);
+                printf("mot de passe : %s\n", player_name);
+
+                char welcome_user[600];
+                int len = snprintf(welcome_user, sizeof(welcome_user), "Bienvenue %s\n", player_name);
+                if (len > 0) {
+                    write(c, welcome_user, (size_t)len);
+                }
+                continue;
+            }
             const char *reply = NULL;
             if (strcmp(buf, "STATE:LOGIN") == 0) {
                 reply = "sur la page de login\n";
