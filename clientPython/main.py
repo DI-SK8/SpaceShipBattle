@@ -3,13 +3,16 @@ from enum import Enum
 from pathlib import Path
 import pygame
 from states.login import LoginScreen
+from states.lobby import LobbyScreen
 
 HOST = "127.0.0.1"
 PORT = 6000
 
 BASE_DIR = Path(__file__).resolve().parent
 FONT_PATH = BASE_DIR / "asset" / "fonts" / "Iceland-Regular.ttf"
-BG_PATH = BASE_DIR / "asset" / "images" / "login_bg.jpg"
+BG_PATH_LOGIN = BASE_DIR / "asset" / "images" / "login_bg.jpg"
+BG_PATH_LOBBY = BASE_DIR / "asset" / "images" / "hangar.jpg"
+
 
 
 class GameState(Enum):
@@ -29,12 +32,14 @@ def main():
 
     title_font = pygame.font.Font(FONT_PATH, 48)
     ui_font = pygame.font.Font(FONT_PATH, 24)
-    bg_image = pygame.image.load(BG_PATH).convert()
+    bg_image_login = pygame.image.load(BG_PATH_LOGIN).convert()
+    bg_image_lobby = pygame.image.load(BG_PATH_LOBBY).convert()
 
-    login_screen = LoginScreen(title_font, ui_font, bg_image=bg_image)
+
+    login_screen = LoginScreen(title_font, ui_font, bg_image=bg_image_login)
+    lobby_screen = LobbyScreen(title_font, ui_font, bg_image=bg_image_lobby)
     state = GameState.LOGIN
-    username = ""
-    server_msg = "En attente..."
+
 
     client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 
@@ -54,9 +59,6 @@ def main():
 
         # send the state to the server
         client_socket.sendall(f"STATE:{state.value}\n".encode("utf-8"))
-        reply = client_socket.recv(512).decode("utf-8").strip()
-        if reply:
-            server_msg = reply
 
         running = True
         while running:
@@ -70,12 +72,12 @@ def main():
                     submitted = login_screen.handle_event(event)
                     if submitted:
                         username, password = submitted
+                        lobby_screen.set_username(username)
 
-                        client_socket.sendall(f"PSEUDO:{username}\n".encode("utf-8"))
-                        client_socket.recv(512)
-
-                        client_socket.sendall(f"PASSWORD:{password}\n".encode("utf-8"))
-                        client_socket.recv(512)
+                        client_socket.sendall(f"LOGIN:{username}:{password}\n".encode("utf-8"))
+                        login_reply = client_socket.recv(512).decode("utf-8").strip()
+                        if login_reply:
+                            server_msg = login_reply
 
                         state = GameState.LOBBY
                         client_socket.sendall(f"STATE:{state.value}\n".encode("utf-8"))
@@ -83,9 +85,22 @@ def main():
                         if lobby_reply:
                             server_msg = lobby_reply
 
+
+                elif state == GameState.LOBBY:
+                    action = lobby_screen.handle_event(event)
+                    if action == "START_GAME":
+                        state = GameState.GAME
+                        client_socket.sendall(f"STATE:{state.value}\n".encode("utf-8"))
+                        game_reply = client_socket.recv(512).decode("utf-8").strip()
+                        if game_reply:
+                            server_msg = game_reply
+
             # ----UPDATE ---
+
             if state == GameState.LOGIN:
                 login_screen.update(dt)
+            elif state == GameState.LOBBY:
+                lobby_screen.update(dt)
 
             # ----DRAW ---
             screen.fill((0, 0, 0))
@@ -93,9 +108,7 @@ def main():
             if state == GameState.LOGIN:
                 login_screen.draw(screen, font)
             elif state == GameState.LOBBY:
-                txt = font.render(f"LOBBY - {username}", True, (255, 255, 255))
-                screen.blit(txt, (50, 50))
-
+                lobby_screen.draw(screen, font)
             pygame.display.flip()
 
     except ConnectionRefusedError:
