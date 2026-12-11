@@ -4,6 +4,7 @@ from pathlib import Path
 import pygame
 from states.login import LoginScreen
 from states.lobby import LobbyScreen
+from states.game import GameScreen
 
 HOST = "127.0.0.1"
 PORT = 6000
@@ -12,6 +13,8 @@ BASE_DIR = Path(__file__).resolve().parent
 FONT_PATH = BASE_DIR / "asset" / "fonts" / "Iceland-Regular.ttf"
 BG_PATH_LOGIN = BASE_DIR / "asset" / "images" / "login_bg.jpg"
 BG_PATH_LOBBY = BASE_DIR / "asset" / "images" / "hangar.jpg"
+ASTEROID_PATH = BASE_DIR / "asset" / "images" / "asteroide_1.png"
+ASTEROID_PATH_2 = BASE_DIR / "asset" / "images" / "asteroide_2.png"
 
 
 
@@ -34,10 +37,14 @@ def main():
     ui_font = pygame.font.Font(FONT_PATH, 24)
     bg_image_login = pygame.image.load(BG_PATH_LOGIN).convert()
     bg_image_lobby = pygame.image.load(BG_PATH_LOBBY).convert()
+    asteroid_image = pygame.image.load(ASTEROID_PATH).convert_alpha()
+    asteroid_image_2 = pygame.image.load(ASTEROID_PATH_2).convert_alpha()
 
 
     login_screen = LoginScreen(title_font, ui_font, bg_image=bg_image_login)
     lobby_screen = LobbyScreen(title_font, ui_font, bg_image=bg_image_lobby)
+    game_screen = GameScreen(title_font, ui_font, screen_size=screen.get_size(), asteroide_image=[asteroid_image,asteroid_image_2])
+
     state = GameState.LOGIN
 
 
@@ -101,6 +108,8 @@ def main():
                 login_screen.update(dt)
             elif state == GameState.LOBBY:
                 lobby_screen.update(dt)
+            elif state == GameState.GAME:
+                game_screen.update(dt, screen.get_size())
 
             # ----DRAW ---
             screen.fill((0, 0, 0))
@@ -109,6 +118,9 @@ def main():
                 login_screen.draw(screen, font)
             elif state == GameState.LOBBY:
                 lobby_screen.draw(screen, font)
+            elif state == GameState.GAME:
+                game_screen.draw(screen, font)
+
             pygame.display.flip()
 
     except ConnectionRefusedError:
