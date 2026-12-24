@@ -12,7 +12,8 @@ class LobbyScreen:
         self._bg_overlay = None
 
         self.username = ""
-
+        self.welcome_message = ""
+        self.welcome_timer = 0.0
 
         self.play_button_rect = pygame.Rect(0, 0, 300, 50)
 
@@ -27,8 +28,12 @@ class LobbyScreen:
 
         return None
 
-    def update(self, screen):
-        pass
+    def update(self, dt_or_screen):
+        # compatible si main.py passe dt (float) ou screen
+        if isinstance(dt_or_screen, (int, float)) and self.welcome_timer > 0.0:
+            self.welcome_timer = max(0.0, self.welcome_timer - dt_or_screen)
+            if self.welcome_timer == 0.0:
+                self.welcome_message = ""
 
     def draw(self, screen, font=None):
         w, h = screen.get_size()
@@ -68,6 +73,12 @@ class LobbyScreen:
         player_rect = player_txt.get_rect(center=(center_x, int(h * 0.30)))
         screen.blit(player_txt, player_rect)
 
+        # message compte cree
+        if self.welcome_message:
+            active_font = self.ui_font if self.ui_font is not None else font
+            msg_surf = active_font.render(self.welcome_message, True, (90, 235, 150))
+            msg_rect = msg_surf.get_rect(center=(center_x, int(h * 0.38)))
+            screen.blit(msg_surf, msg_rect)
 
         # button start
         btn_w = min(300, int(w * 0.40))
@@ -86,3 +97,6 @@ class LobbyScreen:
     def set_username(self, username):
         self.username = username
 
+    def set_welcome_message(self, message, duration=6.0):
+        self.welcome_message = message
+        self.welcome_timer = duration if message else 0.0
