@@ -1,7 +1,8 @@
-import socket
 from enum import Enum
 from pathlib import Path
+import socket
 import pygame
+from network.auth import authenticate_on_socket
 from states.login import LoginScreen
 from states.lobby import LobbyScreen
 from states.game import GameScreen
@@ -17,11 +18,28 @@ ASTEROID_PATH = BASE_DIR / "asset" / "images" / "asteroide_1.png"
 ASTEROID_PATH_2 = BASE_DIR / "asset" / "images" / "asteroide_2.png"
 
 
-
 class GameState(Enum):
     LOGIN = "LOGIN"
     LOBBY = "LOBBY"
     GAME = "GAME"
+
+
+AUTH_ERROR_LABELS = {
+    "AUTH_ERR_INVALID_CREDENTIALS": "Mot de passe ou pseudo incorrect.",
+    "AUTH_ERR_BAD_INPUT": "Pseudo ou mot de passe invalide.",
+    "AUTH_ERR_DB": "Erreur base de donnees cote serveur.",
+}
+
+
+def _connect_client():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(5.0)
+    try:
+        sock.connect((HOST, PORT))
+        return sock
+    except OSError:
+        sock.close()
+        return None
 
 
 def main():
@@ -40,33 +58,20 @@ def main():
     asteroid_image = pygame.image.load(ASTEROID_PATH).convert_alpha()
     asteroid_image_2 = pygame.image.load(ASTEROID_PATH_2).convert_alpha()
 
-
     login_screen = LoginScreen(title_font, ui_font, bg_image=bg_image_login)
     lobby_screen = LobbyScreen(title_font, ui_font, bg_image=bg_image_lobby)
-    game_screen = GameScreen(title_font, ui_font, screen_size=screen.get_size(), asteroide_image=[asteroid_image,asteroid_image_2])
+    game_screen = GameScreen(title_font, ui_font, screen_size=screen.get_size(), asteroide_image=[asteroid_image, asteroid_image_2])
 
     state = GameState.LOGIN
+    user_id = None
+    server_msg = ""
 
-
-    client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    client_socket = _connect_client()
+    if client_socket is None:
+        server_msg = f"Serveur indisponible ({HOST}:{PORT})."
+        login_screen.set_status(server_msg, is_error=True)
 
     try:
-        client_socket.connect((HOST, PORT))
-
-        # msg of welcom from the serv
-        client_socket.settimeout(0.5)
-        try:
-            welcome = client_socket.recv(512).decode("utf-8").strip()
-            if welcome:
-                server_msg = welcome
-        except TimeoutError:
-            pass
-        finally:
-            client_socket.settimeout(None)
-
-        # send the state to the server
-        client_socket.sendall(f"STATE:{state.value}\n".encode("utf-8"))
-
         running = True
         while running:
             dt = clock.tick(60) / 1000.0
@@ -75,35 +80,83 @@ def main():
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     running = False
+                    if client_socket is not None:
+                        try:
+                            client_socket.sendall(b"QUIT\n")
+                        except OSError:
+                            pass
                 elif state == GameState.LOGIN:
                     submitted = login_screen.handle_event(event)
                     if submitted:
                         username, password = submitted
-                        lobby_screen.set_username(username)
+                        if client_socket is None:
+                            client_socket = _connect_client()
 
-                        client_socket.sendall(f"LOGIN:{username}:{password}\n".encode("utf-8"))
-                        login_reply = client_socket.recv(512).decode("utf-8").strip()
-                        if login_reply:
-                            server_msg = login_reply
+                        if client_socket is None:
+                            server_msg = f"Connexion impossible au serveur ({HOST}:{PORT})."
+                            login_screen.set_status(server_msg, is_error=True)
+                            continue
 
-                        state = GameState.LOBBY
-                        client_socket.sendall(f"STATE:{state.value}\n".encode("utf-8"))
-                        lobby_reply = client_socket.recv(512).decode("utf-8").strip()
-                        if lobby_reply:
-                            server_msg = lobby_reply
+                        try:
+                            resp = authenticate_on_socket(client_socket, username, password)
+                            status = resp.get("status", "")
 
+                            if status in ("AUTH_OK_LOGIN", "AUTH_OK_CREATED"):
+                                user_id = resp.get("user_id")
+                                lobby_screen.set_username(username)
+                                if status == "AUTH_OK_CREATED":
+                                    lobby_screen.set_welcome_message("Compte cree ! Bienvenue dans le lobby.")
+                                else:
+                                    lobby_screen.set_welcome_message("")
+                                login_screen.clear_status()
+                                server_msg = f"Connecte (#{user_id}) - {status}"
+
+                                state = GameState.LOBBY
+                                client_socket.sendall(f"STATE:{state.value}\n".encode("utf-8"))
+                                client_socket.settimeout(0.5)
+                                try:
+                                    lobby_reply = client_socket.recv(512).decode("utf-8").strip()
+                                    if lobby_reply:
+                                        server_msg = lobby_reply
+                                except TimeoutError:
+                                    pass
+                                finally:
+                                    client_socket.settimeout(5.0)
+                            else:
+                                server_msg = AUTH_ERROR_LABELS.get(
+                                    status,
+                                    f"Echec auth : {status or 'reponse invalide'}",
+                                )
+                                login_screen.set_status(server_msg, is_error=True)
+                                print(server_msg)
+                        except (OSError, ValueError) as exc:
+                            server_msg = f"Erreur reseau : {exc}"
+                            login_screen.set_status(server_msg, is_error=True)
+                            print(server_msg)
+                            client_socket.close()
+                            client_socket = None
 
                 elif state == GameState.LOBBY:
                     action = lobby_screen.handle_event(event)
                     if action == "START_GAME":
                         state = GameState.GAME
-                        client_socket.sendall(f"STATE:{state.value}\n".encode("utf-8"))
-                        game_reply = client_socket.recv(512).decode("utf-8").strip()
-                        if game_reply:
-                            server_msg = game_reply
+                        if client_socket is not None:
+                            try:
+                                client_socket.sendall(f"STATE:{state.value}\n".encode("utf-8"))
+                                client_socket.settimeout(0.5)
+                                try:
+                                    game_reply = client_socket.recv(512).decode("utf-8").strip()
+                                    if game_reply:
+                                        server_msg = game_reply
+                                except TimeoutError:
+                                    pass
+                                finally:
+                                    client_socket.settimeout(5.0)
+                            except OSError as exc:
+                                server_msg = f"Erreur reseau : {exc}"
+                                print(server_msg)
 
             # ----UPDATE ---
-
             if state == GameState.LOGIN:
                 login_screen.update(dt)
             elif state == GameState.LOBBY:
@@ -124,9 +177,13 @@ def main():
             pygame.display.flip()
 
     except ConnectionRefusedError:
-        print("Connexion refusée : lance d'abord le serveur C sur le port 6000.")
+        print(f"Connexion refusee : lance d'abord le serveur C sur le port {PORT}.")
     finally:
-        client_socket.close()
+        if client_socket is not None:
+            try:
+                client_socket.close()
+            except OSError:
+                pass
         pygame.quit()
 
 

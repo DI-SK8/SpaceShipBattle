@@ -16,12 +16,22 @@ class LoginScreen:
         self.password = ""
         self.active_field = "username"
 
+        self.status_message = ""
+        self.status_is_error = True
+
         self.cursor_timer = 0.0
         self.show_cursor = True
 
         self.username_rect = pygame.Rect(0, 0, 300, 45)
         self.password_rect = pygame.Rect(0, 0, 300, 45)
         self.button_rect = pygame.Rect(0, 0, 300, 50)
+
+    def set_status(self, message, is_error=True):
+        self.status_message = message
+        self.status_is_error = is_error
+
+    def clear_status(self):
+        self.status_message = ""
 
     def handle_event(self, event):
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -32,6 +42,7 @@ class LoginScreen:
             elif self.button_rect.collidepoint(event.pos):
                 if self.username.strip() and self.password:
                     return self.username.strip(), self.password
+                self.set_status("Saisis un pseudo et un mot de passe.", is_error=True)
 
         elif event.type == pygame.KEYDOWN:
             if event.key == pygame.K_TAB:
@@ -44,14 +55,17 @@ class LoginScreen:
             elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                 if self.username.strip() and self.password:
                     return self.username.strip(), self.password
+                self.set_status("Saisis un pseudo et un mot de passe.", is_error=True)
 
             elif event.key == pygame.K_BACKSPACE:
+                self.clear_status()
                 if self.active_field == "username":
                     self.username = self.username[:-1]
                 else:
                     self.password = self.password[:-1]
 
         elif event.type == pygame.TEXTINPUT:
+            self.clear_status()
             if self.active_field == "username" and len(self.username) < 20:
                 self.username += event.text
             elif self.active_field == "password" and len(self.password) < 32:
@@ -156,3 +170,11 @@ class LoginScreen:
         btn_surf = self.ui_font.render("Se connecter", True, btn_text_color)
         btn_rect = btn_surf.get_rect(center=self.button_rect.center)
         screen.blit(btn_surf, btn_rect)
+
+        # message d'erreur / etat sous le bouton
+        if self.status_message:
+            msg_color = (255, 85, 105) if self.status_is_error else (90, 235, 150)
+            msg_font = self.ui_font if self.ui_font is not None else font
+            msg_surf = msg_font.render(self.status_message, True, msg_color)
+            msg_rect = msg_surf.get_rect(center=(center_x, self.button_rect.bottom + 28))
+            screen.blit(msg_surf, msg_rect)

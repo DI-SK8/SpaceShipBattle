@@ -3,6 +3,16 @@ project(projetMoreau C)
 
 set(CMAKE_C_STANDARD 11)
 
+find_package(OpenSSL REQUIRED)
+
 add_executable(projetMoreau main.c
         main.c
-        main.c)
+        main.c
+        src/db_auth.h
+        src/db_auth.c
+        config/config_exemple.h
+        config/config.h
+)
+
+target_include_directories(projetMoreau PRIVATE src)
+target_link_libraries(projetMoreau PRIVATE OpenSSL::Crypto sqlite3)
