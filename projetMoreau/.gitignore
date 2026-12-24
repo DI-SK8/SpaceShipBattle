@@ -1,0 +1,32 @@
+# Bases SQLite et fichiers temporaires / journaux
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.journal
+*.wal
+*.shm
+
+# Dossiers de build CMake / CLion
+cmake-build-*/
+build/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+
+# Binaires et fichiers objets compilés
+*.o
+*.obj
+*.out
+*.exe
+*.so
+*.dylib
+*.a
+*.d
+
+# Secrets et configs locales
+.env
+*.pem
+*.key
+config.local.*
