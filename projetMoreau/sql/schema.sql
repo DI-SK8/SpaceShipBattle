@@ -145,29 +145,29 @@ ORDER BY s.kills DESC, kd_ratio DESC, u.username ASC;
 -- SELECT id, 2, 3, 4, 2, 3, 3, 3, 4, 2 FROM users WHERE username = 'ion_rookie';
 --
 -- INSERT INTO player_stats (
---     user_id, wins, losses, kills, deaths, games_played, shots_fired, shots_hit
+--     user_id, kills, deaths, games_played, shots_fired, shots_hit
 -- )
--- SELECT id, 6, 2, 19, 5, 8, 420, 134 FROM users WHERE username = 'nova_ace'
+-- SELECT id, 19, 5, 8, 420, 134 FROM users WHERE username = 'nova_ace'
 -- UNION ALL
--- SELECT id, 4, 4, 14, 9, 8, 365, 98  FROM users WHERE username = 'void_hunter'
+-- SELECT id, 14, 9, 8, 365, 98  FROM users WHERE username = 'void_hunter'
 -- UNION ALL
--- SELECT id, 3, 3, 11, 7, 6, 290, 74  FROM users WHERE username = 'star_drift'
+-- SELECT id, 11, 7, 6, 290, 74  FROM users WHERE username = 'star_drift'
 -- UNION ALL
--- SELECT id, 0, 2, 1,  6, 2, 75,  12  FROM users WHERE username = 'ion_rookie';
+-- SELECT id, 1,  6, 2, 75,  12  FROM users WHERE username = 'ion_rookie';
 --
 -- INSERT INTO matches (started_at, ended_at, status) VALUES
 --                                                        ('2026-12-21 20:00:00', '2026-12-21 20:15:00', 'finished'),
 --                                                        ('2026-12-22 14:25:00', NULL,                  'active');
 --
--- INSERT INTO match_participants (match_id, user_id, kills, deaths, won)
--- SELECT 1, id, 7, 1, 1 FROM users WHERE username = 'nova_ace'
+-- INSERT INTO match_participants (match_id, user_id, kills, deaths)
+-- SELECT 1, id, 7, 1 FROM users WHERE username = 'nova_ace'
 -- UNION ALL
--- SELECT 1, id, 4, 3, 0 FROM users WHERE username = 'void_hunter'
+-- SELECT 1, id, 4, 3 FROM users WHERE username = 'void_hunter'
 -- UNION ALL
--- SELECT 1, id, 2, 4, 0 FROM users WHERE username = 'star_drift'
+-- SELECT 1, id, 2, 4 FROM users WHERE username = 'star_drift'
 -- UNION ALL
--- SELECT 2, id, 3, 1, 0 FROM users WHERE username = 'star_drift'
+-- SELECT 2, id, 3, 1 FROM users WHERE username = 'star_drift'
 -- UNION ALL
--- SELECT 2, id, 1, 2, 0 FROM users WHERE username = 'ion_rookie';
+-- SELECT 2, id, 1, 2 FROM users WHERE username = 'ion_rookie';
 --
 -- COMMIT;

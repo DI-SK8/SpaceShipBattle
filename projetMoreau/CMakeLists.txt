@@ -30,4 +30,4 @@ add_executable(projetMoreau main.c
 )
 
 target_include_directories(projetMoreau PRIVATE src)
-target_link_libraries(projetMoreau PRIVATE OpenSSL::Crypto sqlite3)
+target_link_libraries(projetMoreau PRIVATE OpenSSL::Crypto sqlite3 m)

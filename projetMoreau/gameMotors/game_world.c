@@ -77,9 +77,7 @@ static void push_died_event(game_world_t *world, const game_world_ship_t *victim
     game_player_died_t *ev = &world->died_events[world->died_count++];
     ev->victim_id = victim->user_id;
     ev->killer_id = killer_id;
-    /* Compatibilite protocole : wins/losses ne sont plus utilises */
-    ev->wins      = 0;
-    ev->losses    = 0;
+
 }
 
 static game_world_ship_t *find_ship_by_id(game_world_t *world, int32_t user_id) {
