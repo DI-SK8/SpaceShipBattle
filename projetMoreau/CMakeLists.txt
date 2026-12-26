@@ -9,10 +9,18 @@ add_executable(projetMoreau main.c
         main.c
         src/db_auth.h
         src/db_auth.c
+
         config/config_exemple.h
         config/config.h
+
         src/db_stats.h
         src/db_stats.c
+
+        src/db_hof.h
+        src/db_hof.c
+
+        src/db_init.h
+        src/db_init.c
 )
 
 target_include_directories(projetMoreau PRIVATE src)
