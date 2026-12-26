@@ -6,6 +6,7 @@
 #define SHIP_RADIUS    22.0f
 #define TORP_RADIUS     5.0f
 #define BASE_MAX_SPEED 460.0f
+#define PI_F           3.14159265358979323846f
 
 static int clamp_stat(int v) {
     if (v < 1) return 1;
@@ -13,17 +14,26 @@ static int clamp_stat(int v) {
     return v;
 }
 
+static float wrap_angle_diff(float target, float current) {
+    float diff = fmodf(target - current + PI_F, 2.0f * PI_F);
+    if (diff < 0.0f) diff += 2.0f * PI_F;
+    return diff - PI_F;
+}
+
 static float stat_accel(int propulsion) {
     static const float table[6] = { 0.0f, 220.0f, 290.0f, 360.0f, 440.0f, 530.0f };
     return table[clamp_stat(propulsion)];
 }
 
-/* Facteur multiplicatif par tick de 1/60s (ou converti via powf).
- * Plus inertia_control est eleve, plus le facteur est bas -> arret plus rapide. */
-static float stat_damping_per_sec(int inertia_control) {
+static float stat_damping_factor(int inertia_control, float dt) {
     static const float table[6] = { 0.0f, 0.992f, 0.982f, 0.968f, 0.950f, 0.928f };
     float per_tick = table[clamp_stat(inertia_control)];
-    return powf(per_tick, 60.0f);
+    return powf(per_tick, dt * 60.0f);
+}
+
+static float stat_turn_rate(int inertia_control) {
+    static const float table[6] = { 0.0f, 3.2f, 4.1f, 5.2f, 6.5f, 8.0f };
+    return table[clamp_stat(inertia_control)];
 }
 
 static float stat_torpedo_speed(int torpedo_speed) {
@@ -54,6 +64,12 @@ static float stat_max_shield(int shield_power) {
 static float stat_shield_regen(int shield_recharge) {
     static const float table[6] = { 0.0f, 2.0f, 4.0f, 7.0f, 11.0f, 16.0f };
     return table[clamp_stat(shield_recharge)];
+}
+
+static uint8_t normalize_skin_id(int skin_index) {
+    if (skin_index >= 1 && skin_index <= 16) return (uint8_t)skin_index;
+    if (skin_index >= 0 && skin_index < 16)  return (uint8_t)(skin_index + 1);
+    return 1u;
 }
 
 static void push_died_event(game_world_t *world, const game_world_ship_t *victim, int32_t killer_id) {
@@ -111,14 +127,16 @@ int game_world_add_or_respawn_ship(
     if (!slot) return -1;
 
     uint32_t seed = (uint32_t)user_id * 2654435761u + world->tick * 97u;
-    float spawn_x = 200.0f + (float)(seed % (uint32_t)(GAME_WORLD_WIDTH - 400.0f));
-    float spawn_y = 160.0f + (float)((seed >> 8) % (uint32_t)(GAME_WORLD_HEIGHT - 320.0f));
+    float span_x = (GAME_WORLD_WIDTH > 400.0f) ? (GAME_WORLD_WIDTH - 400.0f) : 1.0f;
+    float span_y = (GAME_WORLD_HEIGHT > 320.0f) ? (GAME_WORLD_HEIGHT - 320.0f) : 1.0f;
+    float spawn_x = 200.0f + (float)(seed % (uint32_t)span_x);
+    float spawn_y = 160.0f + (float)((seed >> 8) % (uint32_t)span_y);
 
     memset(slot, 0, sizeof(*slot));
     slot->active     = 1;
     slot->user_id    = user_id;
     slot->cfg        = *cfg;
-    slot->skin_id    = (uint8_t)((cfg->skin_index >= 0 && cfg->skin_index < 16) ? (cfg->skin_index + 1) : 1);
+    slot->skin_id    = normalize_skin_id(cfg->skin_index);
     slot->x          = spawn_x;
     slot->y          = spawn_y;
     slot->max_shield = stat_max_shield(cfg->shield_power);
@@ -139,7 +157,6 @@ void game_world_remove_ship(game_world_t *world, int32_t user_id, int count_as_d
 
     if (count_as_death && count_active_ships(world) > 1) {
         ship->deaths += 1;
-        ship->losses += 1;
         push_died_event(world, ship, -1);
     }
 
@@ -162,7 +179,7 @@ int game_world_apply_input(game_world_t *world, int32_t user_id, const game_inpu
     ship->fire     = input->fire ? 1u : 0u;
 
     float len = sqrtf(input->aim_dx * input->aim_dx + input->aim_dy * input->aim_dy);
-    if (len > 1e-4f) {
+    if (len > 1e-4f && isfinite(len)) {
         ship->aim_dx = input->aim_dx / len;
         ship->aim_dy = input->aim_dy / len;
     }
@@ -174,13 +191,23 @@ static void spawn_torpedo(game_world_t *world, game_world_ship_t *ship) {
         game_world_torpedo_t *t = &world->torpedoes[i];
         if (t->active) continue;
 
-        float speed = stat_torpedo_speed(ship->cfg.torpedo_speed);
         float dir_x = ship->aim_dx;
         float dir_y = ship->aim_dy;
+        float len = sqrtf(dir_x * dir_x + dir_y * dir_y);
+        if (len <= 1e-4f || !isfinite(len)) {
+            dir_x = cosf(ship->angle);
+            dir_y = sinf(ship->angle);
+        } else {
+            dir_x /= len;
+            dir_y /= len;
+        }
+
+        float speed = stat_torpedo_speed(ship->cfg.torpedo_speed);
         float angle = atan2f(dir_y, dir_x);
 
         t->active         = 1;
         t->id             = world->next_torpedo_id++;
+        if (world->next_torpedo_id == 0u) world->next_torpedo_id = 1u;
         t->owner_id       = ship->user_id;
         t->x              = ship->x + dir_x * (SHIP_RADIUS + 8.0f);
         t->y              = ship->y + dir_y * (SHIP_RADIUS + 8.0f);
@@ -194,11 +221,11 @@ static void spawn_torpedo(game_world_t *world, game_world_ship_t *ship) {
 }
 
 void game_world_step(game_world_t *world, float dt) {
-    if (!world || dt <= 0.0f) return;
+    if (!world || dt <= 0.0f || !isfinite(dt)) return;
 
     world->tick += 1u;
 
-    /* 1. Vaisseaux : propulsion, inertie, bouclier, tir */
+    /* 1. Vaisseaux : propulsion, inertie, rotation progressive, bouclier, tir */
     for (uint32_t i = 0; i < GAME_WORLD_MAX_SHIPS; i++) {
         game_world_ship_t *s = &world->ships[i];
         if (!s->active) continue;
@@ -214,7 +241,7 @@ void game_world_step(game_world_t *world, float dt) {
             s->vy += s->aim_dy * accel * dt;
         }
 
-        float damp = powf(stat_damping_per_sec(s->cfg.inertia_control), dt);
+        float damp = stat_damping_factor(s->cfg.inertia_control, dt);
         s->vx *= damp;
         s->vy *= damp;
 
@@ -222,32 +249,39 @@ void game_world_step(game_world_t *world, float dt) {
         if (speed > BASE_MAX_SPEED) {
             s->vx = (s->vx / speed) * BASE_MAX_SPEED;
             s->vy = (s->vy / speed) * BASE_MAX_SPEED;
+            speed = BASE_MAX_SPEED;
         }
 
         s->x += s->vx * dt;
         s->y += s->vy * dt;
 
-        /* Rebond / borne sur l'arene */
-        if (s->x < SHIP_RADIUS) {
-            s->x = SHIP_RADIUS;
-            s->vx = fabsf(s->vx) * 0.5f;
-        } else if (s->x > GAME_WORLD_WIDTH - SHIP_RADIUS) {
-            s->x = GAME_WORLD_WIDTH - SHIP_RADIUS;
-            s->vx = -fabsf(s->vx) * 0.5f;
+        /* Wrap toroidal horizontal et vertical */
+        if (s->x < 0.0f) {
+            s->x += GAME_WORLD_WIDTH;
+        } else if (s->x >= GAME_WORLD_WIDTH) {
+            s->x -= GAME_WORLD_WIDTH;
         }
-        if (s->y < SHIP_RADIUS) {
-            s->y = SHIP_RADIUS;
-            s->vy = fabsf(s->vy) * 0.5f;
-        } else if (s->y > GAME_WORLD_HEIGHT - SHIP_RADIUS) {
-            s->y = GAME_WORLD_HEIGHT - SHIP_RADIUS;
-            s->vy = -fabsf(s->vy) * 0.5f;
+        if (s->y < 0.0f) {
+            s->y += GAME_WORLD_HEIGHT;
+        } else if (s->y >= GAME_WORLD_HEIGHT) {
+            s->y -= GAME_WORLD_HEIGHT;
         }
 
-        if (speed > 8.0f) {
-            s->angle = atan2f(s->vy, s->vx);
-        } else {
-            s->angle = atan2f(s->aim_dy, s->aim_dx);
+        /* Rotation progressive avec hysteresis autour de la zone morte de vitesse */
+        float aim_angle = atan2f(s->aim_dy, s->aim_dx);
+        float vel_angle = atan2f(s->vy, s->vx);
+        float blend = 0.0f;
+        if (speed >= 28.0f) {
+            blend = 0.75f;
+        } else if (speed > 10.0f) {
+            blend = (speed - 10.0f) / 18.0f * 0.75f;
         }
+        float target_angle = aim_angle + wrap_angle_diff(vel_angle, aim_angle) * blend;
+        float max_step = stat_turn_rate(s->cfg.inertia_control) * dt;
+        float diff = wrap_angle_diff(target_angle, s->angle);
+        if (diff > max_step) diff = max_step;
+        else if (diff < -max_step) diff = -max_step;
+        s->angle = atan2f(sinf(s->angle + diff), cosf(s->angle + diff));
 
         s->shield += stat_shield_regen(s->cfg.shield_recharge) * dt;
         if (s->shield > s->max_shield) s->shield = s->max_shield;
@@ -294,12 +328,10 @@ void game_world_step(game_world_t *world, float dt) {
                 if (target->shield <= 0.0f) {
                     target->shield = 0.0f;
                     target->deaths += 1;
-                    target->losses += 1;
 
                     game_world_ship_t *killer = find_ship_by_id(world, t->owner_id);
                     if (killer) {
                         killer->kills += 1;
-                        killer->wins += 1;
                     }
 
                     push_died_event(world, target, t->owner_id);

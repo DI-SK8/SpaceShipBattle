@@ -1,8 +1,8 @@
 #ifndef GAME_WORLD_H
 #define GAME_WORLD_H
 
-#include "config/config.h"
-#include "game_protocol.h"
+#include "../config/config.h"
+#include "../protocol/game_protocol.h"
 #include <stdint.h>
 
 #include "db_stats.h"
