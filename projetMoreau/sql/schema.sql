@@ -1,13 +1,13 @@
 PRAGMA foreign_keys = OFF;
 
-DROP VIEW IF EXISTS v_hall_of_fame;
-DROP VIEW IF EXISTS v_player_profile;
-
-DROP TABLE IF EXISTS match_participants;
-DROP TABLE IF EXISTS matches;
-DROP TABLE IF EXISTS player_stats;
-DROP TABLE IF EXISTS ship_configs;
-DROP TABLE IF EXISTS users;
+-- DROP VIEW IF EXISTS v_hall_of_fame;
+-- DROP VIEW IF EXISTS v_player_profile;
+--
+-- DROP TABLE IF EXISTS match_participants;
+-- DROP TABLE IF EXISTS matches;
+-- DROP TABLE IF EXISTS player_stats;
+-- DROP TABLE IF EXISTS ship_configs;
+-- DROP TABLE IF EXISTS users;
 
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -132,54 +132,54 @@ FROM users u
 ORDER BY s.kills DESC, s.wins DESC, kd_ratio DESC, u.username ASC;
 
 
-BEGIN TRANSACTION;
-
-INSERT INTO users (username, password_hash, last_login_at) VALUES
-                                                               ('nova_ace',    '$2b$12$test_hash_nova_ace_0001',    '2026-12-20 18:10:00'),
-                                                               ('void_hunter', '$2b$12$test_hash_void_hunter_002', '2026-12-21 20:05:00'),
-                                                               ('star_drift',  '$2b$12$test_hash_star_drift_003',  '2026-12-22 14:30:00'),
-                                                               ('ion_rookie',  '$2b$12$test_hash_ion_rookie_004',  NULL);
-
--- 3+3+3+3+3+3+3+3 = 24
--- 4+4+4+4+3+3+1+1 = 24
--- 2+2+5+4+4+4+2+1 = 24
--- 3+4+2+3+3+3+4+2 = 24
-INSERT INTO ship_configs (
-    user_id, skin_id, propulsion, inertia_control, torpedo_speed,
-    torpedo_range, fire_rate, torpedo_power, shield_power, shield_recharge
-)
-SELECT id, 1, 3, 3, 3, 3, 3, 3, 3, 3 FROM users WHERE username = 'nova_ace'
-UNION ALL
-SELECT id, 4, 4, 4, 4, 4, 3, 3, 1, 1 FROM users WHERE username = 'void_hunter'
-UNION ALL
-SELECT id, 7, 2, 2, 5, 4, 4, 4, 2, 1 FROM users WHERE username = 'star_drift'
-UNION ALL
-SELECT id, 2, 3, 4, 2, 3, 3, 3, 4, 2 FROM users WHERE username = 'ion_rookie';
-
-INSERT INTO player_stats (
-    user_id, wins, losses, kills, deaths, games_played, shots_fired, shots_hit
-)
-SELECT id, 6, 2, 19, 5, 8, 420, 134 FROM users WHERE username = 'nova_ace'
-UNION ALL
-SELECT id, 4, 4, 14, 9, 8, 365, 98  FROM users WHERE username = 'void_hunter'
-UNION ALL
-SELECT id, 3, 3, 11, 7, 6, 290, 74  FROM users WHERE username = 'star_drift'
-UNION ALL
-SELECT id, 0, 2, 1,  6, 2, 75,  12  FROM users WHERE username = 'ion_rookie';
-
-INSERT INTO matches (started_at, ended_at, status) VALUES
-                                                       ('2026-12-21 20:00:00', '2026-12-21 20:15:00', 'finished'),
-                                                       ('2026-12-22 14:25:00', NULL,                  'active');
-
-INSERT INTO match_participants (match_id, user_id, kills, deaths, won)
-SELECT 1, id, 7, 1, 1 FROM users WHERE username = 'nova_ace'
-UNION ALL
-SELECT 1, id, 4, 3, 0 FROM users WHERE username = 'void_hunter'
-UNION ALL
-SELECT 1, id, 2, 4, 0 FROM users WHERE username = 'star_drift'
-UNION ALL
-SELECT 2, id, 3, 1, 0 FROM users WHERE username = 'star_drift'
-UNION ALL
-SELECT 2, id, 1, 2, 0 FROM users WHERE username = 'ion_rookie';
-
-COMMIT;
+-- BEGIN TRANSACTION;
+--
+-- INSERT INTO users (username, password_hash, last_login_at) VALUES
+--                                                                ('nova_ace',    '$2b$12$test_hash_nova_ace_0001',    '2026-12-20 18:10:00'),
+--                                                                ('void_hunter', '$2b$12$test_hash_void_hunter_002', '2026-12-21 20:05:00'),
+--                                                                ('star_drift',  '$2b$12$test_hash_star_drift_003',  '2026-12-22 14:30:00'),
+--                                                                ('ion_rookie',  '$2b$12$test_hash_ion_rookie_004',  NULL);
+--
+-- -- 3+3+3+3+3+3+3+3 = 24
+-- -- 4+4+4+4+3+3+1+1 = 24
+-- -- 2+2+5+4+4+4+2+1 = 24
+-- -- 3+4+2+3+3+3+4+2 = 24
+-- INSERT INTO ship_configs (
+--     user_id, skin_id, propulsion, inertia_control, torpedo_speed,
+--     torpedo_range, fire_rate, torpedo_power, shield_power, shield_recharge
+-- )
+-- SELECT id, 1, 3, 3, 3, 3, 3, 3, 3, 3 FROM users WHERE username = 'nova_ace'
+-- UNION ALL
+-- SELECT id, 4, 4, 4, 4, 4, 3, 3, 1, 1 FROM users WHERE username = 'void_hunter'
+-- UNION ALL
+-- SELECT id, 7, 2, 2, 5, 4, 4, 4, 2, 1 FROM users WHERE username = 'star_drift'
+-- UNION ALL
+-- SELECT id, 2, 3, 4, 2, 3, 3, 3, 4, 2 FROM users WHERE username = 'ion_rookie';
+--
+-- INSERT INTO player_stats (
+--     user_id, wins, losses, kills, deaths, games_played, shots_fired, shots_hit
+-- )
+-- SELECT id, 6, 2, 19, 5, 8, 420, 134 FROM users WHERE username = 'nova_ace'
+-- UNION ALL
+-- SELECT id, 4, 4, 14, 9, 8, 365, 98  FROM users WHERE username = 'void_hunter'
+-- UNION ALL
+-- SELECT id, 3, 3, 11, 7, 6, 290, 74  FROM users WHERE username = 'star_drift'
+-- UNION ALL
+-- SELECT id, 0, 2, 1,  6, 2, 75,  12  FROM users WHERE username = 'ion_rookie';
+--
+-- INSERT INTO matches (started_at, ended_at, status) VALUES
+--                                                        ('2026-12-21 20:00:00', '2026-12-21 20:15:00', 'finished'),
+--                                                        ('2026-12-22 14:25:00', NULL,                  'active');
+--
+-- INSERT INTO match_participants (match_id, user_id, kills, deaths, won)
+-- SELECT 1, id, 7, 1, 1 FROM users WHERE username = 'nova_ace'
+-- UNION ALL
+-- SELECT 1, id, 4, 3, 0 FROM users WHERE username = 'void_hunter'
+-- UNION ALL
+-- SELECT 1, id, 2, 4, 0 FROM users WHERE username = 'star_drift'
+-- UNION ALL
+-- SELECT 2, id, 3, 1, 0 FROM users WHERE username = 'star_drift'
+-- UNION ALL
+-- SELECT 2, id, 1, 2, 0 FROM users WHERE username = 'ion_rookie';
+--
+-- COMMIT;

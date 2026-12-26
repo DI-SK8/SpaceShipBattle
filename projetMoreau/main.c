@@ -2,6 +2,8 @@
 
 #include "config/config.h"
 #include "db_auth.h"
+#include "db_hof.h"
+#include "db_init.h"
 #include "db_stats.h"
 
 #include <arpa/inet.h>
@@ -20,6 +22,10 @@
 
 #ifndef DB_PATH
 #define DB_PATH "/home/client/spaceship_server/data/spaceship.db"
+#endif
+
+#ifndef SCHEMA_PATH
+#define SCHEMA_PATH "sql/schema.sql"
 #endif
 
 #ifndef SERVER_HOST
@@ -306,7 +312,79 @@ static void handle_client_stats_frame(sqlite3 *db, int client_fd, const char *pa
     send_frame(client_fd, "{\"type\":\"STATS_RESP\",\"status\":\"STATS_OK\"}");
 }
 
-static int poll_text_commands(int client_fd, server_state_t *state) {
+static void handle_client_hof_frame(sqlite3 *db, int client_fd, const char *payload) {
+    int limit = 10;
+    json_extract_int(payload, "limit", &limit);
+
+    hof_entry_t entries[HOF_MAX_ENTRIES];
+    int count = 0;
+    if (db_hof_top(db, limit, entries, HOF_MAX_ENTRIES, &count) != 0) {
+        send_frame(client_fd, "{\"type\":\"HOF_RESP\",\"status\":\"HOF_ERR_DB\",\"entries\":[]}");
+        return;
+    }
+
+    char resp[8192];
+    size_t pos = (size_t)snprintf(resp, sizeof(resp), "{\"type\":\"HOF_RESP\",\"status\":\"HOF_OK\",\"entries\":[");
+
+    for (int i = 0; i < count && pos + 256 < sizeof(resp); i++) {
+        char safe_user[HOF_USERNAME_MAX * 2] = {0};
+        size_t j = 0;
+        for (const char *p = entries[i].username; *p && j + 2 < sizeof(safe_user); p++) {
+            if (*p == '"' || *p == '\\') safe_user[j++] = '\\';
+            safe_user[j++] = *p;
+        }
+
+        pos += (size_t)snprintf(
+            resp + pos,
+            sizeof(resp) - pos,
+            "%s{\"rank\":%d,\"user_id\":%d,\"username\":\"%s\",\"wins\":%d,\"losses\":%d,\"best_score\":%d}",
+            (i > 0) ? "," : "",
+            entries[i].rank,
+            entries[i].user_id,
+            safe_user,
+            entries[i].wins,
+            entries[i].losses,
+            entries[i].best_score
+        );
+    }
+
+    snprintf(resp + pos, sizeof(resp) - pos, "]}");
+    send_frame(client_fd, resp);
+}
+
+static void handle_client_match_result_frame(sqlite3 *db, int client_fd, const char *payload, int session_user_id) {
+    if (session_user_id <= 0) {
+        send_frame(client_fd, "{\"type\":\"MATCH_RESP\",\"status\":\"MATCH_ERR_INVALID\"}");
+        return;
+    }
+
+    int won = 0;
+    int score = 0;
+    json_extract_int(payload, "won", &won);
+    json_extract_int(payload, "score", &score);
+
+    if (db_hof_record_match(db, session_user_id, won ? 1 : 0, score) != 0) {
+        send_frame(client_fd, "{\"type\":\"MATCH_RESP\",\"status\":\"MATCH_ERR_DB\"}");
+        return;
+    }
+
+    send_frame(client_fd, "{\"type\":\"MATCH_RESP\",\"status\":\"MATCH_OK\"}");
+}
+
+static void dispatch_lobby_json_frame(sqlite3 *db, int client_fd, const char *buf, int user_id) {
+    char type[32] = {0};
+    json_extract_string(buf, "type", type, sizeof(type));
+
+    if (strcmp(type, "HOF_REQ") == 0) {
+        handle_client_hof_frame(db, client_fd, buf);
+    } else if (strcmp(type, "MATCH_RESULT") == 0) {
+        handle_client_match_result_frame(db, client_fd, buf, user_id);
+    } else {
+        handle_client_stats_frame(db, client_fd, buf, user_id);
+    }
+}
+
+static int poll_text_commands(int client_fd, server_state_t *state, int *user_id) {
     fd_set readfds;
     FD_ZERO(&readfds);
     FD_SET(client_fd, &readfds);
@@ -328,7 +406,10 @@ static int poll_text_commands(int client_fd, server_state_t *state) {
         *state = SRV_STATE_QUIT;
         return 0;
     }
-    if (strstr(line, "STATE:GAME") != NULL) {
+    if (strstr(line, "STATE:LOGIN") != NULL) {
+        *user_id = -1;
+        *state = SRV_STATE_LOGIN;
+    } else if (strstr(line, "STATE:GAME") != NULL) {
         *state = SRV_STATE_GAME;
     } else if (strstr(line, "STATE:LOBBY") != NULL) {
         *state = SRV_STATE_LOBBY;
@@ -346,7 +427,7 @@ int main(void) {
         return 1;
     }
 
-    if (db_stats_ensure_table(db) != 0) {
+    if (db_init_verify_schema(db, SCHEMA_PATH) != 0) {
         sqlite3_close(db);
         return 1;
     }
@@ -442,7 +523,7 @@ int main(void) {
                             break;
                         }
                         buf[len] = '\0';
-                        handle_client_stats_frame(db, client_fd, buf, user_id);
+                        dispatch_lobby_json_frame(db, client_fd, buf, user_id);
                         free(buf);
                     } else {
                         char line[256];
@@ -453,14 +534,20 @@ int main(void) {
                         }
                         line[r] = '\0';
                         if (strstr(line, "QUIT") != NULL) state = SRV_STATE_QUIT;
-                        else if (strstr(line, "STATE:GAME") != NULL) state = SRV_STATE_GAME;
-                        else if (strstr(line, "STATE:LOBBY") != NULL) state = SRV_STATE_LOBBY;
+                        else if (strstr(line, "STATE:LOGIN") != NULL) {
+                            user_id = -1;
+                            state = SRV_STATE_LOGIN;
+                        } else if (strstr(line, "STATE:GAME") != NULL) {
+                            state = SRV_STATE_GAME;
+                        } else if (strstr(line, "STATE:LOBBY") != NULL) {
+                            state = SRV_STATE_LOBBY;
+                        }
                     }
                     break;
                 }
 
                 case SRV_STATE_GAME: {
-                    int rc = poll_text_commands(client_fd, &state);
+                    int rc = poll_text_commands(client_fd, &state, &user_id);
                     if (rc <= 0) {
                         client_running = 0;
                     }

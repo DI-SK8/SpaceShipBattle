@@ -2,9 +2,14 @@ from enum import Enum
 from pathlib import Path
 import socket
 import pygame
-from network.auth import authenticate_on_socket, submit_stats_on_socket
+from network.protocol import (
+    authenticate_on_socket,
+    fetch_hall_of_fame_on_socket,
+    submit_stats_on_socket,
+)
 from states.login import LoginScreen
 from states.lobby import LobbyScreen
+from states.hall_of_fame import HallOfFameScreen
 from states.game import GameScreen
 from utils.assets import load_ship_frames
 
@@ -23,6 +28,7 @@ ASTEROID_PATH_2 = BASE_DIR / "asset" / "images" / "asteroide_2.png"
 class GameState(Enum):
     LOGIN = "LOGIN"
     LOBBY = "LOBBY"
+    HALL_OF_FAME = "HALL_OF_FAME"
     GAME = "GAME"
 
 
@@ -42,6 +48,22 @@ def _connect_client():
     except OSError:
         sock.close()
         return None
+
+
+def _load_hall_of_fame(client_socket, hof_screen, limit=10):
+    if client_socket is None:
+        hof_screen.set_status("Connexion serveur indisponible.", is_error=True)
+        return False
+    try:
+        resp = fetch_hall_of_fame_on_socket(client_socket, limit=limit)
+        if resp.get("status") == "HOF_OK":
+            hof_screen.set_entries(resp.get("entries", []))
+            return True
+        hof_screen.set_status(resp.get("status", "Erreur Hall of Fame"), is_error=True)
+        return False
+    except (OSError, ValueError) as exc:
+        hof_screen.set_status(f"Erreur reseau : {exc}", is_error=True)
+        return False
 
 
 def main():
@@ -68,6 +90,7 @@ def main():
         bg_image=bg_image_lobby,
         ship_frames=ship_frames,
     )
+    hof_screen = HallOfFameScreen(title_font, ui_font, bg_image=bg_image_lobby)
     game_screen = GameScreen(
         title_font,
         ui_font,
@@ -117,6 +140,7 @@ def main():
                             if status in ("AUTH_OK_LOGIN", "AUTH_OK_CREATED"):
                                 user_id = resp.get("user_id")
                                 lobby_screen.reset()
+                                hof_screen.reset()
                                 lobby_screen.set_username(username)
 
                                 config = resp.get("config")
@@ -173,11 +197,13 @@ def main():
                             except (OSError, ValueError) as exc:
                                 lobby_screen.set_status(f"Erreur reseau : {exc}", is_error=True)
                     elif action == "HALL_OF_FAME":
-                        lobby_screen.set_status("Hall of Fame : bientot disponible.", is_error=False)
+                        _load_hall_of_fame(client_socket, hof_screen, limit=10)
+                        state = GameState.HALL_OF_FAME
                     elif action == "LOGOUT":
                         user_id = None
                         server_msg = ""
                         lobby_screen.reset()
+                        hof_screen.reset()
                         login_screen.reset(clear_username=True)
                         state = GameState.LOGIN
                         if client_socket is not None:
@@ -203,10 +229,19 @@ def main():
                                 server_msg = f"Erreur reseau : {exc}"
                                 print(server_msg)
 
+                elif state == GameState.HALL_OF_FAME:
+                    action = hof_screen.handle_event(event)
+                    if action == "REFRESH_HOF":
+                        _load_hall_of_fame(client_socket, hof_screen, limit=10)
+                    elif action == "BACK_LOBBY":
+                        state = GameState.LOBBY
+
             if state == GameState.LOGIN:
                 login_screen.update(dt)
             elif state == GameState.LOBBY:
                 lobby_screen.update(dt)
+            elif state == GameState.HALL_OF_FAME:
+                hof_screen.update(dt)
             elif state == GameState.GAME:
                 game_screen.update(dt, screen.get_size())
 
@@ -216,6 +251,8 @@ def main():
                 login_screen.draw(screen, font)
             elif state == GameState.LOBBY:
                 lobby_screen.draw(screen, font)
+            elif state == GameState.HALL_OF_FAME:
+                hof_screen.draw(screen, font)
             elif state == GameState.GAME:
                 game_screen.draw(screen, font)
 
