@@ -21,6 +21,9 @@ add_executable(projetMoreau main.c
 
         src/db_init.h
         src/db_init.c
+
+        protocol/game_protocol.h
+        protocol/game_protocol.c
 )
 
 target_include_directories(projetMoreau PRIVATE src)
