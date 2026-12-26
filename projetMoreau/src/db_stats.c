@@ -2,46 +2,6 @@
 
 #include <stdio.h>
 
-int db_stats_ensure_table(sqlite3 *db) {
-    const char *sql =
-        "CREATE TABLE IF NOT EXISTS ship_configs ("
-        "  user_id INTEGER PRIMARY KEY,"
-        "  skin_id INTEGER NOT NULL DEFAULT 1,"
-        "  propulsion INTEGER NOT NULL DEFAULT 3,"
-        "  inertia_control INTEGER NOT NULL DEFAULT 3,"
-        "  torpedo_speed INTEGER NOT NULL DEFAULT 3,"
-        "  torpedo_range INTEGER NOT NULL DEFAULT 3,"
-        "  fire_rate INTEGER NOT NULL DEFAULT 3,"
-        "  torpedo_power INTEGER NOT NULL DEFAULT 3,"
-        "  shield_power INTEGER NOT NULL DEFAULT 3,"
-        "  shield_recharge INTEGER NOT NULL DEFAULT 3,"
-        "  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,"
-        "  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,"
-        "  CHECK (skin_id BETWEEN 1 AND 16),"
-        "  CHECK (propulsion BETWEEN 1 AND 5),"
-        "  CHECK (inertia_control BETWEEN 1 AND 5),"
-        "  CHECK (torpedo_speed BETWEEN 1 AND 5),"
-        "  CHECK (torpedo_range BETWEEN 1 AND 5),"
-        "  CHECK (fire_rate BETWEEN 1 AND 5),"
-        "  CHECK (torpedo_power BETWEEN 1 AND 5),"
-        "  CHECK (shield_power BETWEEN 1 AND 5),"
-        "  CHECK (shield_recharge BETWEEN 1 AND 5),"
-        "  CHECK ("
-        "    propulsion + inertia_control + torpedo_speed + torpedo_range +"
-        "    fire_rate + torpedo_power + shield_power + shield_recharge = 24"
-        "  )"
-        ");";
-
-    char *err = NULL;
-    if (sqlite3_exec(db, sql, NULL, NULL, &err) != SQLITE_OK) {
-        fprintf(stderr, "SQLite ship_configs: %s\n", err ? err : "err");
-        fflush(stderr);
-        sqlite3_free(err);
-        return -1;
-    }
-    return 0;
-}
-
 int db_stats_save(sqlite3 *db, int user_id, const ship_config_t *cfg) {
     if (!db || !cfg || user_id <= 0) {
         fprintf(stderr, "db_stats_save: arguments invalides (user_id=%d)\n", user_id);
