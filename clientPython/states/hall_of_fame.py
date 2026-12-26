@@ -10,6 +10,7 @@ class HallOfFameScreen:
         self._scaled_bg = None
         self._bg_size = None
         self._bg_overlay = None
+        self._last_size = None
 
         self.entries = []
         self.status_message = ""
@@ -32,6 +33,7 @@ class HallOfFameScreen:
         self.status_is_error = is_error
 
     def _layout(self, width, height):
+        self._last_size = (width, height)
         cx = width // 2
         btn_y = height - 92
         self.refresh_rect = pygame.Rect(cx - 210, btn_y, 190, 48)
@@ -46,7 +48,8 @@ class HallOfFameScreen:
             surface = pygame.display.get_surface()
             if surface is not None:
                 w, h = surface.get_size()
-                self._layout(w, h)
+                if (w, h) != self._last_size:
+                    self._layout(w, h)
             if self.refresh_rect.collidepoint(event.pos):
                 return "REFRESH_HOF"
             if self.back_rect.collidepoint(event.pos):
@@ -60,9 +63,19 @@ class HallOfFameScreen:
     def update(self, dt):
         pass
 
+    @staticmethod
+    def _format_record(entry):
+        if "kd_ratio" in entry and entry["kd_ratio"] is not None:
+            try:
+                return f"{float(entry['kd_ratio']):.2f}"
+            except (TypeError, ValueError):
+                pass
+        return str(entry.get("best_score", 0))
+
     def draw(self, surface, fallback_font=None):
         w, h = surface.get_size()
-        self._layout(w, h)
+        if (w, h) != self._last_size:
+            self._layout(w, h)
 
         if self.bg_image is not None:
             if self._bg_size != (w, h):
@@ -93,9 +106,9 @@ class HallOfFameScreen:
         cols = [
             ("#", panel_rect.x + 36),
             ("Pilote", panel_rect.x + 120),
-            ("Victoires", panel_rect.x + panel_w - 340),
-            ("Defaites", panel_rect.x + panel_w - 220),
-            ("Record", panel_rect.x + panel_w - 105),
+            ("Kills", panel_rect.x + panel_w - 340),
+            ("Morts", panel_rect.x + panel_w - 220),
+            ("Ratio", panel_rect.x + panel_w - 105),
         ]
         for label, x in cols:
             lbl = ui_font.render(label, True, (185, 165, 245))
@@ -128,11 +141,14 @@ class HallOfFameScreen:
                 else:
                     color = (235, 240, 250)
 
+                kills = entry.get("kills", 0)
+                deaths = entry.get("deaths", 0)
+
                 surface.blit(ui_font.render(str(rank), True, color), (cols[0][1], y))
                 surface.blit(ui_font.render(str(entry.get("username", "?")), True, color), (cols[1][1], y))
-                surface.blit(ui_font.render(str(entry.get("wins", 0)), True, (130, 240, 185)), (cols[2][1], y))
-                surface.blit(ui_font.render(str(entry.get("losses", 0)), True, (255, 125, 140)), (cols[3][1], y))
-                surface.blit(ui_font.render(str(entry.get("best_score", 0)), True, color), (cols[4][1], y))
+                surface.blit(ui_font.render(str(kills), True, (130, 240, 185)), (cols[2][1], y))
+                surface.blit(ui_font.render(str(deaths), True, (255, 125, 140)), (cols[3][1], y))
+                surface.blit(ui_font.render(self._format_record(entry), True, color), (cols[4][1], y))
 
         for rect, label, fill, border in (
             (self.refresh_rect, "Actualiser", (32, 62, 102), (110, 195, 255)),

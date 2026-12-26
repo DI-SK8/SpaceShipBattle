@@ -25,9 +25,14 @@ class LobbyScreen:
         self.bg_image = bg_image
         self.ship_frames = ship_frames or []
 
+        self._scaled_bg = None
+        self._bg_overlay = None
+        self._bg_size = None
+        self._last_size = None
+
         self.username = ""
-        self.wins = 0
-        self.losses = 0
+        self.kills = 0
+        self.deaths = 0
         self.welcome_message = ""
         self.welcome_timer = 0.0
         self.status_message = ""
@@ -50,8 +55,8 @@ class LobbyScreen:
 
     def reset(self):
         self.username = ""
-        self.wins = 0
-        self.losses = 0
+        self.kills = 0
+        self.deaths = 0
         self.welcome_message = ""
         self.welcome_timer = 0.0
         self.status_message = ""
@@ -62,9 +67,9 @@ class LobbyScreen:
     def set_username(self, username):
         self.username = username
 
-    def set_record(self, wins, losses):
-        self.wins = int(wins)
-        self.losses = int(losses)
+    def set_record(self, kills, deaths):
+        self.kills = int(kills)
+        self.deaths = int(deaths)
 
     def set_welcome_message(self, message, duration=4.0):
         self.welcome_message = message
@@ -99,6 +104,7 @@ class LobbyScreen:
         return payload
 
     def _layout(self, width, height):
+        self._last_size = (width, height)
         cx = width // 2
 
         self.ship_box_rect = pygame.Rect(cx - 75, 165, 150, 150)
@@ -139,8 +145,11 @@ class LobbyScreen:
             return None
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            w, h = pygame.display.get_surface().get_size()
-            self._layout(w, h)
+            surface = pygame.display.get_surface()
+            if surface is not None:
+                w, h = surface.get_size()
+                if (w, h) != self._last_size:
+                    self._layout(w, h)
             pos = event.pos
 
             if self.prev_ship_rect.collidepoint(pos):
@@ -198,14 +207,17 @@ class LobbyScreen:
 
     def draw(self, surface, fallback_font=None):
         w, h = surface.get_size()
-        self._layout(w, h)
+        if (w, h) != self._last_size:
+            self._layout(w, h)
 
         if self.bg_image is not None:
-            bg = pygame.transform.smoothscale(self.bg_image, (w, h))
-            surface.blit(bg, (0, 0))
-            overlay = pygame.Surface((w, h), pygame.SRCALPHA)
-            overlay.fill((10, 12, 26, 155))
-            surface.blit(overlay, (0, 0))
+            if self._bg_size != (w, h):
+                self._bg_size = (w, h)
+                self._scaled_bg = pygame.transform.smoothscale(self.bg_image, (w, h))
+                self._bg_overlay = pygame.Surface((w, h), pygame.SRCALPHA)
+                self._bg_overlay.fill((10, 12, 26, 155))
+            surface.blit(self._scaled_bg, (0, 0))
+            surface.blit(self._bg_overlay, (0, 0))
         else:
             surface.fill((12, 16, 30))
 
@@ -215,7 +227,7 @@ class LobbyScreen:
         title = title_font.render("LOBBY", True, (220, 185, 255))
         surface.blit(title, title.get_rect(center=(w // 2, 54)))
 
-        pilot_txt = f"Pilote : {self.username or '---'}   |   V : {self.wins}   D : {self.losses}"
+        pilot_txt = f"Pilote : {self.username or '---'}   |   Kills : {self.kills}   Morts : {self.deaths}"
         pilot_surf = ui_font.render(pilot_txt, True, (225, 232, 250))
         surface.blit(pilot_surf, pilot_surf.get_rect(center=(w // 2, 108)))
 

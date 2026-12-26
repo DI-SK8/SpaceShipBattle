@@ -62,12 +62,3 @@ def fetch_hall_of_fame_on_socket(sock: socket.socket, limit: int = 10) -> dict:
         "limit": limit,
     })
     return recv_frame(sock)
-
-
-def submit_match_result_on_socket(sock: socket.socket, won: bool, score: int) -> dict:
-    send_frame(sock, {
-        "type": "MATCH_RESULT",
-        "won": 1 if won else 0,
-        "score": int(score),
-    })
-    return recv_frame(sock)
