@@ -2,10 +2,11 @@ from enum import Enum
 from pathlib import Path
 import socket
 import pygame
-from network.auth import authenticate_on_socket
+from network.auth import authenticate_on_socket, submit_stats_on_socket
 from states.login import LoginScreen
 from states.lobby import LobbyScreen
 from states.game import GameScreen
+from utils.assets import load_ship_frames
 
 HOST = "127.0.0.1"
 PORT = 6000
@@ -14,6 +15,7 @@ BASE_DIR = Path(__file__).resolve().parent
 FONT_PATH = BASE_DIR / "asset" / "fonts" / "Iceland-Regular.ttf"
 BG_PATH_LOGIN = BASE_DIR / "asset" / "images" / "login_bg.jpg"
 BG_PATH_LOBBY = BASE_DIR / "asset" / "images" / "hangar.jpg"
+SHIPS_DIR = BASE_DIR / "asset" / "ships"
 ASTEROID_PATH = BASE_DIR / "asset" / "images" / "asteroide_1.png"
 ASTEROID_PATH_2 = BASE_DIR / "asset" / "images" / "asteroide_2.png"
 
@@ -43,11 +45,10 @@ def _connect_client():
 
 
 def main():
-    #----INIT---
     pygame.init()
     pygame.font.init()
     screen = pygame.display.set_mode((1100, 700), pygame.RESIZABLE)
-    pygame.display.set_caption("SpaceShipBattle") # small title of the screen
+    pygame.display.set_caption("SpaceShipBattle")
     clock = pygame.time.Clock()
     font = pygame.font.SysFont("arial", 28)
 
@@ -58,9 +59,21 @@ def main():
     asteroid_image = pygame.image.load(ASTEROID_PATH).convert_alpha()
     asteroid_image_2 = pygame.image.load(ASTEROID_PATH_2).convert_alpha()
 
+    ship_frames = load_ship_frames(SHIPS_DIR)
+
     login_screen = LoginScreen(title_font, ui_font, bg_image=bg_image_login)
-    lobby_screen = LobbyScreen(title_font, ui_font, bg_image=bg_image_lobby)
-    game_screen = GameScreen(title_font, ui_font, screen_size=screen.get_size(), asteroide_image=[asteroid_image, asteroid_image_2])
+    lobby_screen = LobbyScreen(
+        title_font,
+        ui_font,
+        bg_image=bg_image_lobby,
+        ship_frames=ship_frames,
+    )
+    game_screen = GameScreen(
+        title_font,
+        ui_font,
+        screen_size=screen.get_size(),
+        asteroide_image=[asteroid_image, asteroid_image_2],
+    )
 
     state = GameState.LOGIN
     user_id = None
@@ -76,7 +89,6 @@ def main():
         while running:
             dt = clock.tick(60) / 1000.0
 
-            # --- EVENT ---
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     running = False
@@ -85,6 +97,7 @@ def main():
                             client_socket.sendall(b"QUIT\n")
                         except OSError:
                             pass
+
                 elif state == GameState.LOGIN:
                     submitted = login_screen.handle_event(event)
                     if submitted:
@@ -103,7 +116,16 @@ def main():
 
                             if status in ("AUTH_OK_LOGIN", "AUTH_OK_CREATED"):
                                 user_id = resp.get("user_id")
+                                lobby_screen.reset()
                                 lobby_screen.set_username(username)
+
+                                config = resp.get("config")
+                                if isinstance(config, dict):
+                                    lobby_screen.set_stats(
+                                        config,
+                                        skin_index=config.get("skin_index", 0),
+                                    )
+
                                 if status == "AUTH_OK_CREATED":
                                     lobby_screen.set_welcome_message("Compte cree ! Bienvenue dans le lobby.")
                                 else:
@@ -138,7 +160,32 @@ def main():
 
                 elif state == GameState.LOBBY:
                     action = lobby_screen.handle_event(event)
-                    if action == "START_GAME":
+                    if isinstance(action, tuple) and action[0] == "SUBMIT_STATS":
+                        _, stats_payload = action
+                        if client_socket is not None:
+                            try:
+                                reply = submit_stats_on_socket(client_socket, user_id, stats_payload)
+                                if reply.get("status") == "STATS_OK":
+                                    lobby_screen.set_stats(stats_payload, skin_index=stats_payload["skin_index"])
+                                    lobby_screen.set_status("Configuration enregistree.", is_error=False)
+                                else:
+                                    lobby_screen.set_status(reply.get("status", "Erreur stats"), is_error=True)
+                            except (OSError, ValueError) as exc:
+                                lobby_screen.set_status(f"Erreur reseau : {exc}", is_error=True)
+                    elif action == "HALL_OF_FAME":
+                        lobby_screen.set_status("Hall of Fame : bientot disponible.", is_error=False)
+                    elif action == "LOGOUT":
+                        user_id = None
+                        server_msg = ""
+                        lobby_screen.reset()
+                        login_screen.reset(clear_username=True)
+                        state = GameState.LOGIN
+                        if client_socket is not None:
+                            try:
+                                client_socket.sendall(b"STATE:LOGIN\n")
+                            except OSError:
+                                pass
+                    elif action == "START_GAME":
                         state = GameState.GAME
                         if client_socket is not None:
                             try:
@@ -156,7 +203,6 @@ def main():
                                 server_msg = f"Erreur reseau : {exc}"
                                 print(server_msg)
 
-            # ----UPDATE ---
             if state == GameState.LOGIN:
                 login_screen.update(dt)
             elif state == GameState.LOBBY:
@@ -164,7 +210,6 @@ def main():
             elif state == GameState.GAME:
                 game_screen.update(dt, screen.get_size())
 
-            # ----DRAW ---
             screen.fill((0, 0, 0))
 
             if state == GameState.LOGIN:

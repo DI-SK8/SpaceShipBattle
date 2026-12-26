@@ -7,11 +7,12 @@ find_package(OpenSSL REQUIRED)
 
 add_executable(projetMoreau main.c
         main.c
-        main.c
         src/db_auth.h
         src/db_auth.c
         config/config_exemple.h
         config/config.h
+        src/db_stats.h
+        src/db_stats.c
 )
 
 target_include_directories(projetMoreau PRIVATE src)

@@ -2,6 +2,7 @@
 
 #include "config/config.h"
 #include "db_auth.h"
+#include "db_stats.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -106,6 +107,22 @@ static int json_extract_string(const char *json, const char *key, char *out, siz
     return (*p == '"');
 }
 
+static int json_extract_int(const char *json, const char *key, int *out) {
+    char pattern[128];
+    snprintf(pattern, sizeof(pattern), "\"%s\"", key);
+
+    const char *p = strstr(json, pattern);
+    if (!p) return 0;
+    p += strlen(pattern);
+    while (*p == ' ' || *p == '\t' || *p == ':') p++;
+
+    char *end = NULL;
+    long val = strtol(p, &end, 10);
+    if (end == p) return 0;
+    *out = (int)val;
+    return 1;
+}
+
 static const char *auth_status_name(auth_status_t st) {
     switch (st) {
         case AUTH_OK_LOGIN:                return "AUTH_OK_LOGIN";
@@ -182,6 +199,7 @@ static void handle_client_auth_frame(sqlite3 *db, int client_fd, const char *pay
     char type[32] = {0};
     char username[MAX_USER_LEN] = {0};
     char password[MAX_PASS_LEN] = {0};
+    char resp[512];
 
     json_extract_string(payload, "type", type, sizeof(type));
 
@@ -195,16 +213,97 @@ static void handle_client_auth_frame(sqlite3 *db, int client_fd, const char *pay
     int user_id = -1;
     auth_status_t st = db_auth_login_or_register(db, username, password, &user_id);
 
-    char resp[256];
+    if (st == AUTH_OK_LOGIN || st == AUTH_OK_CREATED) {
+        *user_id_out = user_id;
+        *state = SRV_STATE_LOBBY;
+
+        ship_config_t cfg;
+        if (db_stats_load(db, user_id, &cfg) == 0) {
+            snprintf(resp, sizeof(resp),
+                     "{\"type\":\"AUTH_RESP\",\"status\":\"%s\",\"user_id\":%d,"
+                     "\"config\":{\"propulsion\":%d,\"inertia_control\":%d,"
+                     "\"torpedo_speed\":%d,\"torpedo_range\":%d,\"fire_rate\":%d,"
+                     "\"torpedo_power\":%d,\"shield_power\":%d,\"shield_recharge\":%d,"
+                     "\"skin_index\":%d}}",
+                     auth_status_name(st), user_id,
+                     cfg.propulsion, cfg.inertia_control, cfg.torpedo_speed,
+                     cfg.torpedo_range, cfg.fire_rate, cfg.torpedo_power,
+                     cfg.shield_power, cfg.shield_recharge, cfg.skin_index);
+            send_frame(client_fd, resp);
+            return;
+        }
+    }
+
     snprintf(resp, sizeof(resp),
              "{\"type\":\"AUTH_RESP\",\"status\":\"%s\",\"user_id\":%d}",
              auth_status_name(st), user_id);
     send_frame(client_fd, resp);
+}
 
-    if (st == AUTH_OK_LOGIN || st == AUTH_OK_CREATED) {
-        *user_id_out = user_id;
-        *state = SRV_STATE_LOBBY;
+static void handle_client_stats_frame(sqlite3 *db, int client_fd, const char *payload, int session_user_id) {
+    char type[32] = {0};
+    json_extract_string(payload, "type", type, sizeof(type));
+    printf("[LOBBY] Frame recu (user_id=%d): %s\n", session_user_id, payload);
+    fflush(stdout);
+
+    if (strcmp(type, "STATS_SUBMIT") != 0 || session_user_id <= 0) {
+        send_frame(client_fd, "{\"type\":\"STATS_RESP\",\"status\":\"STATS_ERR_INVALID\"}");
+        return;
     }
+
+    int req_user_id = -1;
+    if (json_extract_int(payload, "user_id", &req_user_id) && req_user_id != session_user_id) {
+        send_frame(client_fd, "{\"type\":\"STATS_RESP\",\"status\":\"STATS_ERR_INVALID\"}");
+        return;
+    }
+
+    const char *keys[8] = {
+        "propulsion", "inertia_control", "torpedo_speed", "torpedo_range",
+        "fire_rate", "torpedo_power", "shield_power", "shield_recharge"
+    };
+    int vals[8] = {0};
+    int sum = 0;
+
+    for (int i = 0; i < 8; i++) {
+        if (!json_extract_int(payload, keys[i], &vals[i]) || vals[i] < 1 || vals[i] > 5) {
+            send_frame(client_fd, "{\"type\":\"STATS_RESP\",\"status\":\"STATS_ERR_INVALID\"}");
+            return;
+        }
+        sum += vals[i];
+    }
+
+    int skin_index = 0;
+    if (!json_extract_int(payload, "skin_index", &skin_index) || skin_index < 0 || skin_index > 15) {
+        send_frame(client_fd, "{\"type\":\"STATS_RESP\",\"status\":\"STATS_ERR_INVALID\"}");
+        return;
+    }
+
+    if (sum != 24) {
+        send_frame(client_fd, "{\"type\":\"STATS_RESP\",\"status\":\"STATS_ERR_INVALID\"}");
+        return;
+    }
+
+    ship_config_t cfg = {
+        .propulsion      = vals[0],
+        .inertia_control = vals[1],
+        .torpedo_speed   = vals[2],
+        .torpedo_range   = vals[3],
+        .fire_rate       = vals[4],
+        .torpedo_power   = vals[5],
+        .shield_power    = vals[6],
+        .shield_recharge = vals[7],
+        .skin_index      = skin_index,
+    };
+
+    if (db_stats_save(db, session_user_id, &cfg) != 0) {
+        fprintf(stderr, "[LOBBY] db_stats_save echoue pour user_id=%d\n", session_user_id);
+        send_frame(client_fd, "{\"type\":\"STATS_RESP\",\"status\":\"STATS_ERR_DB\"}");
+        return;
+    }
+
+    printf("[LOBBY] STATS_OK sauvegarde (user_id=%d, skin=%d)\n", session_user_id, skin_index);
+    fflush(stdout);
+    send_frame(client_fd, "{\"type\":\"STATS_RESP\",\"status\":\"STATS_OK\"}");
 }
 
 static int poll_text_commands(int client_fd, server_state_t *state) {
@@ -247,6 +346,11 @@ int main(void) {
         return 1;
     }
 
+    if (db_stats_ensure_table(db) != 0) {
+        sqlite3_close(db);
+        return 1;
+    }
+
     int listen_fd = create_listen_socket(SERVER_HOST, (uint16_t)SERVER_PORT);
     if (listen_fd < 0) {
         sqlite3_close(db);
@@ -254,6 +358,7 @@ int main(void) {
     }
 
     printf("Serveur en ecoute sur %s:%d (DB: %s)\n", SERVER_HOST, SERVER_PORT, DB_PATH);
+    fflush(stdout);
 
     while (g_running) {
         struct sockaddr_in client_addr;
@@ -300,7 +405,60 @@ int main(void) {
                     break;
                 }
 
-                case SRV_STATE_LOBBY:
+                case SRV_STATE_LOBBY: {
+                    fd_set readfds;
+                    FD_ZERO(&readfds);
+                    FD_SET(client_fd, &readfds);
+                    struct timeval tv = {0, 100000};
+                    int sel = select(client_fd + 1, &readfds, NULL, NULL, &tv);
+                    if (sel < 0) {
+                        if (errno != EINTR) client_running = 0;
+                        break;
+                    }
+                    if (sel == 0) break;
+
+                    uint8_t peek[5] = {0};
+                    ssize_t pr = recv(client_fd, peek, sizeof(peek), MSG_PEEK);
+                    if (pr <= 0) {
+                        client_running = 0;
+                        break;
+                    }
+
+                    uint32_t len = ((uint32_t)peek[0] << 24) |
+                                   ((uint32_t)peek[1] << 16) |
+                                   ((uint32_t)peek[2] << 8)  |
+                                   (uint32_t)peek[3];
+
+                    if (pr == 5 && peek[4] == '{' && len > 0 && len <= MAX_FRAME_BYTES) {
+                        uint32_t net_len = 0;
+                        if (recv_exact(client_fd, &net_len, sizeof(net_len)) <= 0) {
+                            client_running = 0;
+                            break;
+                        }
+                        char *buf = malloc((size_t)len + 1);
+                        if (!buf || recv_exact(client_fd, buf, len) <= 0) {
+                            free(buf);
+                            client_running = 0;
+                            break;
+                        }
+                        buf[len] = '\0';
+                        handle_client_stats_frame(db, client_fd, buf, user_id);
+                        free(buf);
+                    } else {
+                        char line[256];
+                        ssize_t r = recv(client_fd, line, sizeof(line) - 1, 0);
+                        if (r <= 0) {
+                            client_running = 0;
+                            break;
+                        }
+                        line[r] = '\0';
+                        if (strstr(line, "QUIT") != NULL) state = SRV_STATE_QUIT;
+                        else if (strstr(line, "STATE:GAME") != NULL) state = SRV_STATE_GAME;
+                        else if (strstr(line, "STATE:LOBBY") != NULL) state = SRV_STATE_LOBBY;
+                    }
+                    break;
+                }
+
                 case SRV_STATE_GAME: {
                     int rc = poll_text_commands(client_fd, &state);
                     if (rc <= 0) {
@@ -316,6 +474,7 @@ int main(void) {
         }
 
         printf("Client deconnecte (user_id=%d)\n", user_id);
+        fflush(stdout);
         close(client_fd);
     }
 
