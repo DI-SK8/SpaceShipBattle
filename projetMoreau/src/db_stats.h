@@ -12,10 +12,11 @@ typedef struct {
     int torpedo_power;
     int shield_power;
     int shield_recharge;
-    int skin_index; /* 0..15 cote client/JSON, converti en 1..16 (skin_id) en SQLite */
+    int skin_index;
 } ship_config_t;
 
 int db_stats_save(sqlite3 *db, int user_id, const ship_config_t *cfg);
+
 int db_stats_load(sqlite3 *db, int user_id, ship_config_t *out_cfg);
 
 #endif

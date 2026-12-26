@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS users (
                                      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                                      last_login_at TEXT,
                                      CHECK (length(trim(username)) BETWEEN 3 AND 32)
-);
+    );
 
 CREATE TABLE IF NOT EXISTS ship_configs (
                                             user_id INTEGER PRIMARY KEY,
@@ -34,25 +34,23 @@ CREATE TABLE IF NOT EXISTS ship_configs (
                                             shield_recharge INTEGER NOT NULL DEFAULT 3,
                                             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                                             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-                                            CHECK (skin_id BETWEEN 1 AND 16),
-                                            CHECK (propulsion BETWEEN 1 AND 5),
-                                            CHECK (inertia_control BETWEEN 1 AND 5),
-                                            CHECK (torpedo_speed BETWEEN 1 AND 5),
-                                            CHECK (torpedo_range BETWEEN 1 AND 5),
-                                            CHECK (fire_rate BETWEEN 1 AND 5),
-                                            CHECK (torpedo_power BETWEEN 1 AND 5),
-                                            CHECK (shield_power BETWEEN 1 AND 5),
-                                            CHECK (shield_recharge BETWEEN 1 AND 5),
-                                            CHECK (
-                                                propulsion + inertia_control + torpedo_speed + torpedo_range +
-                                                fire_rate + torpedo_power + shield_power + shield_recharge = 24
-                                                )
-);
+    CHECK (skin_id BETWEEN 1 AND 16),
+    CHECK (propulsion BETWEEN 1 AND 5),
+    CHECK (inertia_control BETWEEN 1 AND 5),
+    CHECK (torpedo_speed BETWEEN 1 AND 5),
+    CHECK (torpedo_range BETWEEN 1 AND 5),
+    CHECK (fire_rate BETWEEN 1 AND 5),
+    CHECK (torpedo_power BETWEEN 1 AND 5),
+    CHECK (shield_power BETWEEN 1 AND 5),
+    CHECK (shield_recharge BETWEEN 1 AND 5),
+    CHECK (
+              propulsion + inertia_control + torpedo_speed + torpedo_range +
+              fire_rate + torpedo_power + shield_power + shield_recharge = 24
+          )
+    );
 
 CREATE TABLE IF NOT EXISTS player_stats (
                                             user_id INTEGER PRIMARY KEY,
-                                            wins INTEGER NOT NULL DEFAULT 0,
-                                            losses INTEGER NOT NULL DEFAULT 0,
                                             kills INTEGER NOT NULL DEFAULT 0,
                                             deaths INTEGER NOT NULL DEFAULT 0,
                                             games_played INTEGER NOT NULL DEFAULT 0,
@@ -60,8 +58,8 @@ CREATE TABLE IF NOT EXISTS player_stats (
                                             shots_hit INTEGER NOT NULL DEFAULT 0,
                                             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                                             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-                                            CHECK (wins >= 0 AND losses >= 0 AND kills >= 0 AND deaths >= 0 AND games_played >= 0)
-);
+    CHECK (kills >= 0 AND deaths >= 0 AND games_played >= 0)
+    );
 
 CREATE TABLE IF NOT EXISTS matches (
                                        id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -69,31 +67,28 @@ CREATE TABLE IF NOT EXISTS matches (
                                        ended_at TEXT,
                                        status TEXT NOT NULL DEFAULT 'active',
                                        CHECK (status IN ('active', 'finished'))
-);
+    );
 
 CREATE TABLE IF NOT EXISTS match_participants (
                                                   match_id INTEGER NOT NULL,
                                                   user_id INTEGER NOT NULL,
                                                   kills INTEGER NOT NULL DEFAULT 0,
                                                   deaths INTEGER NOT NULL DEFAULT 0,
-                                                  won INTEGER NOT NULL DEFAULT 0,
                                                   joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                                                   PRIMARY KEY (match_id, user_id),
-                                                  FOREIGN KEY (match_id) REFERENCES matches(id) ON DELETE CASCADE,
-                                                  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-                                                  CHECK (kills >= 0 AND deaths >= 0 AND won IN (0, 1))
-);
+    FOREIGN KEY (match_id) REFERENCES matches(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    CHECK (kills >= 0 AND deaths >= 0)
+    );
 
 CREATE INDEX IF NOT EXISTS idx_player_stats_ranking
-    ON player_stats (kills DESC, wins DESC, deaths ASC);
+    ON player_stats (kills DESC, deaths ASC);
 
 CREATE VIEW IF NOT EXISTS v_player_profile AS
 SELECT
     u.id AS user_id,
     u.username,
     u.last_login_at,
-    s.wins,
-    s.losses,
     s.kills,
     s.deaths,
     s.games_played,
@@ -120,17 +115,10 @@ SELECT
         WHEN s.deaths = 0 THEN CAST(s.kills AS REAL)
         ELSE ROUND(CAST(s.kills AS REAL) / s.deaths, 2)
         END AS kd_ratio,
-    s.wins,
-    s.losses,
-    s.games_played,
-    CASE
-        WHEN (s.wins + s.losses) = 0 THEN 0.0
-        ELSE ROUND(100.0 * s.wins / (s.wins + s.losses), 1)
-        END AS win_rate_pct
+    s.games_played
 FROM users u
          JOIN player_stats s ON s.user_id = u.id
-ORDER BY s.kills DESC, s.wins DESC, kd_ratio DESC, u.username ASC;
-
+ORDER BY s.kills DESC, kd_ratio DESC, u.username ASC;
 
 -- BEGIN TRANSACTION;
 --
@@ -157,29 +145,29 @@ ORDER BY s.kills DESC, s.wins DESC, kd_ratio DESC, u.username ASC;
 -- SELECT id, 2, 3, 4, 2, 3, 3, 3, 4, 2 FROM users WHERE username = 'ion_rookie';
 --
 -- INSERT INTO player_stats (
---     user_id, wins, losses, kills, deaths, games_played, shots_fired, shots_hit
+--     user_id, kills, deaths, games_played, shots_fired, shots_hit
 -- )
--- SELECT id, 6, 2, 19, 5, 8, 420, 134 FROM users WHERE username = 'nova_ace'
+-- SELECT id, 19, 5, 8, 420, 134 FROM users WHERE username = 'nova_ace'
 -- UNION ALL
--- SELECT id, 4, 4, 14, 9, 8, 365, 98  FROM users WHERE username = 'void_hunter'
+-- SELECT id, 14, 9, 8, 365, 98  FROM users WHERE username = 'void_hunter'
 -- UNION ALL
--- SELECT id, 3, 3, 11, 7, 6, 290, 74  FROM users WHERE username = 'star_drift'
+-- SELECT id, 11, 7, 6, 290, 74  FROM users WHERE username = 'star_drift'
 -- UNION ALL
--- SELECT id, 0, 2, 1,  6, 2, 75,  12  FROM users WHERE username = 'ion_rookie';
+-- SELECT id, 1,  6, 2, 75,  12  FROM users WHERE username = 'ion_rookie';
 --
 -- INSERT INTO matches (started_at, ended_at, status) VALUES
 --                                                        ('2026-12-21 20:00:00', '2026-12-21 20:15:00', 'finished'),
 --                                                        ('2026-12-22 14:25:00', NULL,                  'active');
 --
--- INSERT INTO match_participants (match_id, user_id, kills, deaths, won)
--- SELECT 1, id, 7, 1, 1 FROM users WHERE username = 'nova_ace'
+-- INSERT INTO match_participants (match_id, user_id, kills, deaths)
+-- SELECT 1, id, 7, 1 FROM users WHERE username = 'nova_ace'
 -- UNION ALL
--- SELECT 1, id, 4, 3, 0 FROM users WHERE username = 'void_hunter'
+-- SELECT 1, id, 4, 3 FROM users WHERE username = 'void_hunter'
 -- UNION ALL
--- SELECT 1, id, 2, 4, 0 FROM users WHERE username = 'star_drift'
+-- SELECT 1, id, 2, 4 FROM users WHERE username = 'star_drift'
 -- UNION ALL
--- SELECT 2, id, 3, 1, 0 FROM users WHERE username = 'star_drift'
+-- SELECT 2, id, 3, 1 FROM users WHERE username = 'star_drift'
 -- UNION ALL
--- SELECT 2, id, 1, 2, 0 FROM users WHERE username = 'ion_rookie';
+-- SELECT 2, id, 1, 2 FROM users WHERE username = 'ion_rookie';
 --
 -- COMMIT;

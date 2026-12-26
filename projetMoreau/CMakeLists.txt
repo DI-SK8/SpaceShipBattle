@@ -21,7 +21,13 @@ add_executable(projetMoreau main.c
 
         src/db_init.h
         src/db_init.c
+
+        protocol/game_protocol.h
+        protocol/game_protocol.c
+
+        gameMotors/game_world.h
+        gameMotors/game_world.c
 )
 
 target_include_directories(projetMoreau PRIVATE src)
-target_link_libraries(projetMoreau PRIVATE OpenSSL::Crypto sqlite3)
+target_link_libraries(projetMoreau PRIVATE OpenSSL::Crypto sqlite3 m)

@@ -2,6 +2,28 @@
 
 #include <stdio.h>
 
+static int is_valid_ship_config(const ship_config_t *cfg) {
+    if (!cfg) return 0;
+
+    const int vals[8] = {
+        cfg->propulsion,
+        cfg->inertia_control,
+        cfg->torpedo_speed,
+        cfg->torpedo_range,
+        cfg->fire_rate,
+        cfg->torpedo_power,
+        cfg->shield_power,
+        cfg->shield_recharge
+    };
+
+    int sum = 0;
+    for (int i = 0; i < 8; i++) {
+        if (vals[i] < 1 || vals[i] > 5) return 0;
+        sum += vals[i];
+    }
+    return sum == 24;
+}
+
 int db_stats_save(sqlite3 *db, int user_id, const ship_config_t *cfg) {
     if (!db || !cfg || user_id <= 0) {
         fprintf(stderr, "db_stats_save: arguments invalides (user_id=%d)\n", user_id);
@@ -12,6 +34,12 @@ int db_stats_save(sqlite3 *db, int user_id, const ship_config_t *cfg) {
     int skin_id = cfg->skin_index + 1;
     if (skin_id < 1 || skin_id > 16) {
         fprintf(stderr, "db_stats_save: skin_index hors plage (%d)\n", cfg->skin_index);
+        fflush(stderr);
+        return -1;
+    }
+
+    if (!is_valid_ship_config(cfg)) {
+        fprintf(stderr, "db_stats_save: caracteristiques invalides (doivent etre 1..5 et somme=24)\n");
         fflush(stderr);
         return -1;
     }
@@ -96,8 +124,6 @@ int db_stats_load(sqlite3 *db, int user_id, ship_config_t *out_cfg) {
         out_cfg->torpedo_power   = sqlite3_column_int(stmt, 6);
         out_cfg->shield_power    = sqlite3_column_int(stmt, 7);
         out_cfg->shield_recharge = sqlite3_column_int(stmt, 8);
-        fprintf(stderr, "db_stats_load ok: user_id=%d skin_id=%d\n", user_id, skin_id);
-        fflush(stderr);
         rc = 0;
     } else if (step_rc == SQLITE_DONE) {
         fprintf(stderr, "db_stats_load: aucune ligne pour user_id=%d\n", user_id);
