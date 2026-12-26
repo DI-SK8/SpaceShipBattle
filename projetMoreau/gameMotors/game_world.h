@@ -31,8 +31,6 @@ typedef struct {
 
     int32_t        kills;
     int32_t        deaths;
-    int32_t        wins;
-    int32_t        losses;
 
     uint32_t       last_seq;
     uint8_t        thrust;

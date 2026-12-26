@@ -77,8 +77,9 @@ static void push_died_event(game_world_t *world, const game_world_ship_t *victim
     game_player_died_t *ev = &world->died_events[world->died_count++];
     ev->victim_id = victim->user_id;
     ev->killer_id = killer_id;
-    ev->wins      = victim->wins;
-    ev->losses    = victim->losses;
+    /* Compatibilite protocole : wins/losses ne sont plus utilises */
+    ev->wins      = 0;
+    ev->losses    = 0;
 }
 
 static game_world_ship_t *find_ship_by_id(game_world_t *world, int32_t user_id) {
@@ -113,6 +114,8 @@ int game_world_add_or_respawn_ship(
     int32_t wins,
     int32_t losses
 ) {
+    (void)wins;
+    (void)losses;
     if (!world || !cfg) return -1;
 
     game_world_ship_t *slot = find_ship_by_id(world, user_id);
@@ -143,8 +146,6 @@ int game_world_add_or_respawn_ship(
     slot->shield     = slot->max_shield;
     slot->kills      = kills;
     slot->deaths     = deaths;
-    slot->wins       = wins;
-    slot->losses     = losses;
     slot->aim_dx     = 1.0f;
     slot->aim_dy     = 0.0f;
     return 0;
