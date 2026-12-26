@@ -10,8 +10,8 @@ typedef struct {
     int rank;
     int user_id;
     char username[HOF_USERNAME_MAX];
-    int wins;
-    int losses;
+    int kills;
+    int deaths;
     int best_score;
 } hof_entry_t;
 
