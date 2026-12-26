@@ -1,5 +1,6 @@
 #include "game_protocol.h"
 
+#include <limits.h>
 #include <string.h>
 
 static void write_u16_be(uint8_t *dst, uint16_t v) {
@@ -67,14 +68,12 @@ int game_proto_decode_input(const uint8_t *src, size_t len, game_input_state_t *
 }
 
 int game_proto_encode_player_died(uint8_t *dst, size_t cap, const game_player_died_t *msg) {
-    if (!dst || !msg || cap < 24u) return -1;
-    int off = game_proto_write_header(dst, cap, GAME_MSG_PLAYER_DIED, 16u);
+    if (!dst || !msg || cap < 16u) return -1;
+    int off = game_proto_write_header(dst, cap, GAME_MSG_PLAYER_DIED, 8u);
     if (off < 0) return -1;
     write_u32_be(dst + 8,  (uint32_t)msg->victim_id);
     write_u32_be(dst + 12, (uint32_t)msg->killer_id);
-    write_u32_be(dst + 16, (uint32_t)msg->wins);
-    write_u32_be(dst + 20, (uint32_t)msg->losses);
-    return 24;
+    return 16;
 }
 
 int game_proto_encode_snapshot(
@@ -86,12 +85,16 @@ int game_proto_encode_snapshot(
 ) {
     if (!dst || !hdr) return -1;
     if (hdr->ship_count > GAME_PROTO_MAX_SHIPS || hdr->torpedo_count > GAME_PROTO_MAX_TORPS) return -1;
+    if (hdr->ship_count > 0 && !ships) return -1;
+    if (hdr->torpedo_count > 0 && !torps) return -1;
 
     size_t ships_bytes = (size_t)hdr->ship_count * 44u;
     size_t torps_bytes = (size_t)hdr->torpedo_count * 20u;
     size_t payload_len = 8u + ships_bytes + torps_bytes;
+    if (payload_len > GAME_PROTO_MAX_FRAME || payload_len > UINT16_MAX) return -1;
+
     size_t total_len = 8u + payload_len;
-    if (cap < total_len || payload_len > GAME_PROTO_MAX_FRAME) return -1;
+    if (cap < total_len || total_len > (size_t)INT_MAX) return -1;
 
     if (game_proto_write_header(dst, cap, GAME_MSG_SNAPSHOT, (uint16_t)payload_len) < 0) return -1;
 
