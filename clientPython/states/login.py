@@ -26,6 +26,15 @@ class LoginScreen:
         self.password_rect = pygame.Rect(0, 0, 300, 45)
         self.button_rect = pygame.Rect(0, 0, 300, 50)
 
+    def reset(self, clear_username=False):
+        if clear_username:
+            self.username = ""
+        self.password = ""
+        self.active_field = "username"
+        self.cursor_timer = 0.0
+        self.show_cursor = True
+        self.clear_status()
+
     def set_status(self, message, is_error=True):
         self.status_message = message
         self.status_is_error = is_error
