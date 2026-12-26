@@ -24,6 +24,9 @@ add_executable(projetMoreau main.c
 
         protocol/game_protocol.h
         protocol/game_protocol.c
+
+        gameMotors/game_world.h
+        gameMotors/game_world.c
 )
 
 target_include_directories(projetMoreau PRIVATE src)
