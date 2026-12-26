@@ -439,7 +439,7 @@ static void leave_game_state(sqlite3 *db, game_world_t *world, client_slot_t *c,
 
 static int process_client_buffer(sqlite3 *db, game_world_t *world, client_slot_t *c) {
     while (c->recv_len > 0) {
-        /* 1. Trame binaire SSB1 */
+        /* binary tram ssb1 */
         if (c->recv_len >= 8u) {
             game_pkt_hdr_t hdr;
             if (game_proto_read_header(c->recv_buf, c->recv_len, &hdr) == 0 &&
@@ -460,7 +460,7 @@ static int process_client_buffer(sqlite3 *db, game_world_t *world, client_slot_t
             }
         }
 
-        /* 2. Trame JSON prefixee par !I */
+        /* json tram (I) */
         if (c->recv_len >= 4u) {
             uint32_t net_len = 0;
             memcpy(&net_len, c->recv_buf, 4u);
@@ -490,7 +490,7 @@ static int process_client_buffer(sqlite3 *db, game_world_t *world, client_slot_t
             }
         }
 
-        /* 3. Commande texte terminee par \n */
+
         uint8_t *nl = memchr(c->recv_buf, '\n', c->recv_len);
         if (!nl) break;
 
@@ -671,7 +671,6 @@ int main(void) {
                 ssize_t r = recv(c->fd, c->recv_buf + c->recv_len, RECV_BUF_CAP - c->recv_len, 0);
                 if (r <= 0) {
                     if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
-                        /* rien a lire */
                     } else {
                         disconnect_client(db, &world, c);
                         continue;

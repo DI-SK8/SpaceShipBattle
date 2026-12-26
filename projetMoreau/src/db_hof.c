@@ -71,7 +71,6 @@ int db_hof_top(sqlite3 *db, int limit, hof_entry_t *out, int max_out, int *out_c
         int deaths = sqlite3_column_int(stmt, 3);
         double kd = sqlite3_column_double(stmt, 4);
 
-        /* Si db_hof.h a ete mis a jour avec kills/deaths, remplace les 3 lignes suivantes */
         e->kills = kills;
         e->deaths = deaths;
         e->best_score = (int)(kd * 100.0);

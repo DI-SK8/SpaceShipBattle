@@ -224,7 +224,7 @@ void game_world_step(game_world_t *world, float dt) {
 
     world->tick += 1u;
 
-    /* 1. Vaisseaux : propulsion, inertie, rotation progressive, bouclier, tir */
+
     for (uint32_t i = 0; i < GAME_WORLD_MAX_SHIPS; i++) {
         game_world_ship_t *s = &world->ships[i];
         if (!s->active) continue;
@@ -254,7 +254,7 @@ void game_world_step(game_world_t *world, float dt) {
         s->x += s->vx * dt;
         s->y += s->vy * dt;
 
-        /* Wrap toroidal horizontal et vertical */
+        /* portal */
         if (s->x < 0.0f) {
             s->x += GAME_WORLD_WIDTH;
         } else if (s->x >= GAME_WORLD_WIDTH) {
@@ -266,7 +266,7 @@ void game_world_step(game_world_t *world, float dt) {
             s->y -= GAME_WORLD_HEIGHT;
         }
 
-        /* Rotation progressive avec hysteresis autour de la zone morte de vitesse */
+
         float aim_angle = atan2f(s->aim_dy, s->aim_dx);
         float vel_angle = atan2f(s->vy, s->vx);
         float blend = 0.0f;
@@ -291,7 +291,6 @@ void game_world_step(game_world_t *world, float dt) {
         }
     }
 
-    /* 2. Torpilles : deplacement sans inertie + collisions */
     float hit_dist = SHIP_RADIUS + TORP_RADIUS;
     float hit_dist_sq = hit_dist * hit_dist;
 
