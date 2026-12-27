@@ -336,7 +336,7 @@ def main():
                 elif state == GameState.GAME:
                     game_action = game_screen.handle_event(event)
                     if game_action == "LEAVE_GAME":
-                        game_screen._flush_send_buf(client_socket)
+                        game_screen.send_buf.clear()
                         _set_socket_blocking(client_socket, True, 5.0)
                         if client_socket is not None:
                             try:
@@ -360,8 +360,8 @@ def main():
                     fps=current_fps,
                 )
                 if game_action in ("LEAVE_GAME", "PLAYER_DIED", "DISCONNECTED"):
-                    if game_action != "DISCONNECTED":
-                        game_screen._flush_send_buf(client_socket)
+                    if state == GameState.GAME and game_action != "DISCONNECTED":
+                        game_screen.send_buf.clear()
                         _set_socket_blocking(client_socket, True, 5.0)
                         if client_socket is not None:
                             try:

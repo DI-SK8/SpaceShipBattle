@@ -236,7 +236,10 @@ static void leave_game_state(
     client_slot_t *c,
     int force_death_if_not_alone
 ) {
-    if (c->state == SRV_STATE_GAME && c->user_id > 0) {
+    server_state_t prev_state = c->state;
+    c->state = SRV_STATE_LOBBY; 
+
+    if (prev_state == SRV_STATE_GAME && c->user_id > 0) {
         int active_count = count_active_game_ships(clients);
         int count_as_death = (force_death_if_not_alone && active_count > 1) ? 1 : 0;
         game_world_remove_ship(world, c->user_id, count_as_death);
@@ -245,7 +248,6 @@ static void leave_game_state(
             c->deaths += 1;
         }
     }
-    c->state = SRV_STATE_LOBBY;
 }
 
 static void disconnect_client(sqlite3 *db, game_world_t *world, const client_slot_t *clients, client_slot_t *c) {

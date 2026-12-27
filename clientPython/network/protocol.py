@@ -63,10 +63,13 @@ def wait_state_ack(
     expected_state: int,
 ) -> None:
     while True:
-        _, data = recv_ssb1_frame(sock, recv_buf, expected_type=MSG_SET_STATE)
+        try:
+            _, data = recv_ssb1_frame(sock, recv_buf, expected_type=MSG_SET_STATE)
+        except ValueError:
+            recv_buf.clear()
+            raise
         if data.get("state") == expected_state:
             return
-
 
 __all__ = [
     "STATE_LOGIN",

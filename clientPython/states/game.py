@@ -106,6 +106,7 @@ class GameScreen:
     def handle_event(self, event):
         if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
             self.leave_requested = True
+            self.send_buf.clear()
             return "LEAVE_GAME"
         return None
 
