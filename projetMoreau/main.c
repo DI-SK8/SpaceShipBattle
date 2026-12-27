@@ -45,17 +45,14 @@
 #define MSG_NOSIGNAL 0
 #endif
 
-#define MAX_CLIENTS       GAME_PROTO_MAX_SHIPS
-#define MAX_FRAME_BYTES   65536u
-#define RECV_BUF_CAP      131072u
-#define SEND_BUF_CAP      262144u
-#define MAX_USER_LEN      64
-#define MAX_PASS_LEN      128
+#define MAX_CLIENTS   GAME_PROTO_MAX_SHIPS
+#define RECV_BUF_CAP  131072u
+#define SEND_BUF_CAP  262144u
 
 typedef enum {
-    SRV_STATE_LOGIN = 0,
-    SRV_STATE_LOBBY,
-    SRV_STATE_GAME
+    SRV_STATE_LOGIN = GAME_STATE_LOGIN,
+    SRV_STATE_LOBBY = GAME_STATE_LOBBY,
+    SRV_STATE_GAME  = GAME_STATE_GAME
 } server_state_t;
 
 typedef struct {
@@ -93,9 +90,7 @@ static int set_nonblocking(int fd) {
 
 static int queue_send(client_slot_t *c, const void *buf, size_t n) {
     if (!c || !c->active || c->fd < 0 || n == 0) return 0;
-    if (c->send_len + n > SEND_BUF_CAP) {
-        return -1;
-    }
+    if (c->send_len + n > SEND_BUF_CAP) return -1;
     memcpy(c->send_buf + c->send_len, buf, n);
     c->send_len += n;
     return 0;
@@ -123,67 +118,14 @@ static int flush_client_send(client_slot_t *c) {
     return 0;
 }
 
-static int send_json_frame(client_slot_t *c, const char *json) {
-    size_t len = strlen(json);
-    if (len > MAX_FRAME_BYTES) return -1;
-    uint32_t net_len = htonl((uint32_t)len);
-    if (queue_send(c, &net_len, sizeof(net_len)) != 0) return -1;
-    if (queue_send(c, json, len) != 0) return -1;
-    return flush_client_send(c);
-}
-
-static const char *find_json_key(const char *json, const char *key) {
-    char pattern[128];
-    int n = snprintf(pattern, sizeof(pattern), "\"%s\"", key);
-    if (n <= 0 || (size_t)n >= sizeof(pattern)) return NULL;
-
-    const char *p = json;
-    while ((p = strstr(p, pattern)) != NULL) {
-        const char *q = p + (size_t)n;
-        while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++;
-        if (*q == ':') return q + 1;
-        p = q;
-    }
-    return NULL;
-}
-
-static int json_extract_string(const char *json, const char *key, char *out, size_t out_size) {
-    const char *p = find_json_key(json, key);
-    if (!p) return 0;
-    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-    if (*p != '"') return 0;
-    p++;
-
-    size_t i = 0;
-    while (*p && *p != '"' && i + 1 < out_size) {
-        if (*p == '\\' && p[1] != '\0') p++;
-        out[i++] = *p++;
-    }
-    out[i] = '\0';
-    return (*p == '"');
-}
-
-static int json_extract_int(const char *json, const char *key, int *out) {
-    const char *p = find_json_key(json, key);
-    if (!p) return 0;
-    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-
-    char *end = NULL;
-    errno = 0;
-    long val = strtol(p, &end, 10);
-    if (end == p || errno == ERANGE) return 0;
-    *out = (int)val;
-    return 1;
-}
-
-static const char *auth_status_name(auth_status_t st) {
+static uint8_t auth_status_to_wire(auth_status_t st) {
     switch (st) {
-        case AUTH_OK_LOGIN:                return "AUTH_OK_LOGIN";
-        case AUTH_OK_CREATED:              return "AUTH_OK_CREATED";
-        case AUTH_ERR_INVALID_CREDENTIALS: return "AUTH_ERR_INVALID_CREDENTIALS";
-        case AUTH_ERR_BAD_INPUT:           return "AUTH_ERR_BAD_INPUT";
-        case AUTH_ERR_DB:                  return "AUTH_ERR_DB";
-        default:                           return "UNKNOWN";
+        case AUTH_OK_LOGIN:                return GAME_AUTH_OK_LOGIN;
+        case AUTH_OK_CREATED:              return GAME_AUTH_OK_CREATED;
+        case AUTH_ERR_INVALID_CREDENTIALS: return GAME_AUTH_ERR_INVALID_CREDS;
+        case AUTH_ERR_BAD_INPUT:           return GAME_AUTH_ERR_BAD_INPUT;
+        case AUTH_ERR_DB:                  return GAME_AUTH_ERR_DB;
+        default:                           return GAME_AUTH_ERR_BAD_INPUT;
     }
 }
 
@@ -223,9 +165,7 @@ static int create_listen_socket(const char *host, uint16_t port) {
     }
 
     freeaddrinfo(res);
-    if (listen_fd < 0) {
-        perror("bind/listen");
-    }
+    if (listen_fd < 0) perror("bind/listen");
     return listen_fd;
 }
 
@@ -279,11 +219,39 @@ static void apply_combat_delta_db(sqlite3 *db, int user_id, int kills_delta, int
     sqlite3_finalize(stmt);
 }
 
-static void disconnect_client(sqlite3 *db, game_world_t *world, client_slot_t *c) {
+static int count_active_game_ships(const client_slot_t *clients) {
+    int count = 0;
+    for (int i = 0; i < MAX_CLIENTS; i++) {
+        if (clients[i].active && clients[i].state == SRV_STATE_GAME && clients[i].user_id > 0) {
+            count++;
+        }
+    }
+    return count;
+}
+
+static void leave_game_state(
+    sqlite3 *db,
+    game_world_t *world,
+    const client_slot_t *clients,
+    client_slot_t *c,
+    int force_death_if_not_alone
+) {
+    if (c->state == SRV_STATE_GAME && c->user_id > 0) {
+        int active_count = count_active_game_ships(clients);
+        int count_as_death = (force_death_if_not_alone && active_count > 1) ? 1 : 0;
+        game_world_remove_ship(world, c->user_id, count_as_death);
+        if (count_as_death) {
+            apply_combat_delta_db(db, c->user_id, 0, 1);
+            c->deaths += 1;
+        }
+    }
+    c->state = SRV_STATE_LOBBY;
+}
+
+static void disconnect_client(sqlite3 *db, game_world_t *world, const client_slot_t *clients, client_slot_t *c) {
     if (!c || !c->active) return;
     if (c->state == SRV_STATE_GAME && c->user_id > 0) {
-        game_world_remove_ship(world, c->user_id, 1);
-        apply_combat_delta_db(db, c->user_id, 0, 1);
+        leave_game_state(db, world, clients, c, 1);
     }
     printf("Client deconnecte (user_id=%d)\n", c->user_id);
     fflush(stdout);
@@ -292,229 +260,204 @@ static void disconnect_client(sqlite3 *db, game_world_t *world, client_slot_t *c
     c->fd = -1;
 }
 
-static void handle_auth_frame(sqlite3 *db, client_slot_t *c, const char *payload) {
-    char type[32] = {0};
-    char username[MAX_USER_LEN] = {0};
-    char password[MAX_PASS_LEN] = {0};
-    char resp[512];
+static int send_state_ack(client_slot_t *c, uint8_t state) {
+    uint8_t pkt[16];
+    int n = game_proto_encode_set_state(pkt, sizeof(pkt), state);
+    if (n <= 0) return -1;
+    if (queue_send(c, pkt, (size_t)n) != 0) return -1;
+    return flush_client_send(c);
+}
 
-    json_extract_string(payload, "type", type, sizeof(type));
-    if (strcmp(type, "AUTH_REQ") != 0 ||
-        !json_extract_string(payload, "username", username, sizeof(username)) ||
-        !json_extract_string(payload, "password", password, sizeof(password))) {
-        send_json_frame(c, "{\"type\":\"AUTH_RESP\",\"status\":\"AUTH_ERR_BAD_INPUT\",\"user_id\":-1}");
-        return;
-    }
+static void handle_auth_req_bin(sqlite3 *db, client_slot_t *c, const uint8_t *payload, size_t len) {
+    game_auth_req_t req;
+    game_auth_resp_t resp;
+    memset(&resp, 0, sizeof(resp));
+    resp.user_id = -1;
 
-    int user_id = -1;
-    auth_status_t st = db_auth_login_or_register(db, username, password, &user_id);
+    if (game_proto_decode_auth_req(payload, len, &req) != 0) {
+        resp.status = GAME_AUTH_ERR_BAD_INPUT;
+    } else {
+        int user_id = -1;
+        auth_status_t st = db_auth_login_or_register(db, req.username, req.password, &user_id);
+        resp.status = auth_status_to_wire(st);
+        resp.user_id = user_id;
 
-    if (st == AUTH_OK_LOGIN || st == AUTH_OK_CREATED) {
-        c->user_id = user_id;
-        c->state = SRV_STATE_LOBBY;
-        load_user_stats_counts(db, c);
+        if (st == AUTH_OK_LOGIN || st == AUTH_OK_CREATED) {
+            c->user_id = user_id;
+            c->state = SRV_STATE_LOBBY;
+            load_user_stats_counts(db, c);
 
-        ship_config_t cfg;
-        memset(&cfg, 0, sizeof(cfg));
-        cfg.propulsion = 3; cfg.inertia_control = 3; cfg.torpedo_speed = 3;
-        cfg.torpedo_range = 3; cfg.fire_rate = 3; cfg.torpedo_power = 3;
-        cfg.shield_power = 3; cfg.shield_recharge = 3; cfg.skin_index = 0;
-
-        if (db_stats_load(db, user_id, &cfg) == 0) {
-            c->cfg = cfg;
-            snprintf(resp, sizeof(resp),
-                     "{\"type\":\"AUTH_RESP\",\"status\":\"%s\",\"user_id\":%d,"
-                     "\"config\":{\"propulsion\":%d,\"inertia_control\":%d,"
-                     "\"torpedo_speed\":%d,\"torpedo_range\":%d,\"fire_rate\":%d,"
-                     "\"torpedo_power\":%d,\"shield_power\":%d,\"shield_recharge\":%d,"
-                     "\"skin_index\":%d}}",
-                     auth_status_name(st), user_id,
-                     cfg.propulsion, cfg.inertia_control, cfg.torpedo_speed,
-                     cfg.torpedo_range, cfg.fire_rate, cfg.torpedo_power,
-                     cfg.shield_power, cfg.shield_recharge, cfg.skin_index);
-            send_json_frame(c, resp);
-            return;
+            ship_config_t cfg = {
+                .propulsion = 3, .inertia_control = 3, .torpedo_speed = 3,
+                .torpedo_range = 3, .fire_rate = 3, .torpedo_power = 3,
+                .shield_power = 3, .shield_recharge = 3, .skin_index = 0
+            };
+            if (db_stats_load(db, user_id, &cfg) == 0) {
+                c->cfg = cfg;
+            }
+            resp.kills = c->kills;
+            resp.deaths = c->deaths;
+            resp.skin_index = (uint8_t)c->cfg.skin_index;
+            resp.stats[0] = (uint8_t)c->cfg.propulsion;
+            resp.stats[1] = (uint8_t)c->cfg.inertia_control;
+            resp.stats[2] = (uint8_t)c->cfg.torpedo_speed;
+            resp.stats[3] = (uint8_t)c->cfg.torpedo_range;
+            resp.stats[4] = (uint8_t)c->cfg.fire_rate;
+            resp.stats[5] = (uint8_t)c->cfg.torpedo_power;
+            resp.stats[6] = (uint8_t)c->cfg.shield_power;
+            resp.stats[7] = (uint8_t)c->cfg.shield_recharge;
         }
     }
 
-    snprintf(resp, sizeof(resp),
-             "{\"type\":\"AUTH_RESP\",\"status\":\"%s\",\"user_id\":%d}",
-             auth_status_name(st), user_id);
-    send_json_frame(c, resp);
+    uint8_t pkt[64];
+    int n = game_proto_encode_auth_resp(pkt, sizeof(pkt), &resp);
+    if (n > 0) {
+        queue_send(c, pkt, (size_t)n);
+        flush_client_send(c);
+    }
 }
 
-static void handle_stats_frame(sqlite3 *db, client_slot_t *c, const char *payload) {
-    if (c->user_id <= 0) {
-        send_json_frame(c, "{\"type\":\"STATS_RESP\",\"status\":\"STATS_ERR_INVALID\"}");
-        return;
-    }
+static void handle_stats_submit_bin(sqlite3 *db, client_slot_t *c, const uint8_t *payload, size_t len) {
+    game_stats_submit_t req;
+    uint8_t status = GAME_STATS_ERR_INVALID;
 
-    const char *keys[8] = {
-        "propulsion", "inertia_control", "torpedo_speed", "torpedo_range",
-        "fire_rate", "torpedo_power", "shield_power", "shield_recharge"
-    };
-    int vals[8] = {0};
-    int sum = 0;
-    for (int i = 0; i < 8; i++) {
-        if (!json_extract_int(payload, keys[i], &vals[i]) || vals[i] < 1 || vals[i] > 5) {
-            send_json_frame(c, "{\"type\":\"STATS_RESP\",\"status\":\"STATS_ERR_INVALID\"}");
-            return;
+    if (c->user_id > 0 && game_proto_decode_stats_submit(payload, len, &req) == 0) {
+        int sum = 0;
+        int ok = (req.skin_index <= 15u);
+        for (int i = 0; i < 8 && ok; i++) {
+            if (req.stats[i] < 1u || req.stats[i] > 5u) ok = 0;
+            sum += req.stats[i];
         }
-        sum += vals[i];
-    }
-    int skin_index = 0;
-    if (!json_extract_int(payload, "skin_index", &skin_index) || skin_index < 0 || skin_index > 15 || sum != 24) {
-        send_json_frame(c, "{\"type\":\"STATS_RESP\",\"status\":\"STATS_ERR_INVALID\"}");
-        return;
+        if (ok && sum == 24) {
+            ship_config_t cfg = {
+                .propulsion = req.stats[0], .inertia_control = req.stats[1],
+                .torpedo_speed = req.stats[2], .torpedo_range = req.stats[3],
+                .fire_rate = req.stats[4], .torpedo_power = req.stats[5],
+                .shield_power = req.stats[6], .shield_recharge = req.stats[7],
+                .skin_index = req.skin_index
+            };
+            if (db_stats_save(db, c->user_id, &cfg) == 0) {
+                c->cfg = cfg;
+                status = GAME_STATS_OK;
+            } else {
+                status = GAME_STATS_ERR_DB;
+            }
+        }
     }
 
-    ship_config_t cfg = {
-        .propulsion = vals[0], .inertia_control = vals[1], .torpedo_speed = vals[2],
-        .torpedo_range = vals[3], .fire_rate = vals[4], .torpedo_power = vals[5],
-        .shield_power = vals[6], .shield_recharge = vals[7], .skin_index = skin_index
-    };
-    if (db_stats_save(db, c->user_id, &cfg) != 0) {
-        send_json_frame(c, "{\"type\":\"STATS_RESP\",\"status\":\"STATS_ERR_DB\"}");
-        return;
+    uint8_t pkt[16];
+    int n = game_proto_encode_stats_resp(pkt, sizeof(pkt), status);
+    if (n > 0) {
+        queue_send(c, pkt, (size_t)n);
+        flush_client_send(c);
     }
-    c->cfg = cfg;
-    send_json_frame(c, "{\"type\":\"STATS_RESP\",\"status\":\"STATS_OK\"}");
 }
 
-static void handle_hof_frame(sqlite3 *db, client_slot_t *c, const char *payload) {
-    int limit = 10;
-    json_extract_int(payload, "limit", &limit);
+static void handle_hof_req_bin(sqlite3 *db, client_slot_t *c, const uint8_t *payload, size_t len) {
+    game_hof_req_t req = { .limit = 10 };
+    game_proto_decode_hof_req(payload, len, &req);
+
+    int limit = (int)req.limit;
     if (limit < 1) limit = 1;
     if (limit > HOF_MAX_ENTRIES) limit = HOF_MAX_ENTRIES;
+    if (limit > (int)GAME_PROTO_MAX_HOF) limit = (int)GAME_PROTO_MAX_HOF;
 
-    hof_entry_t entries[HOF_MAX_ENTRIES];
+    hof_entry_t db_entries[HOF_MAX_ENTRIES];
     int count = 0;
-    if (db_hof_top(db, limit, entries, HOF_MAX_ENTRIES, &count) != 0) {
-        send_json_frame(c, "{\"type\":\"HOF_RESP\",\"status\":\"HOF_ERR_DB\",\"entries\":[]}");
+    if (db_hof_top(db, limit, db_entries, HOF_MAX_ENTRIES, &count) != 0) {
+        uint8_t pkt[16];
+        int n = game_proto_encode_hof_resp(pkt, sizeof(pkt), GAME_HOF_ERR_DB, NULL, 0);
+        if (n > 0) {
+            queue_send(c, pkt, (size_t)n);
+            flush_client_send(c);
+        }
         return;
     }
 
-    char resp[8192];
-    size_t pos = (size_t)snprintf(resp, sizeof(resp), "{\"type\":\"HOF_RESP\",\"status\":\"HOF_OK\",\"entries\":[");
-    for (int i = 0; i < count && pos + 256 < sizeof(resp); i++) {
-        char safe_user[HOF_USERNAME_MAX * 2] = {0};
-        size_t j = 0;
-        for (const char *p = entries[i].username; *p && j + 2 < sizeof(safe_user); p++) {
-            if (*p == '"' || *p == '\\') safe_user[j++] = '\\';
-            safe_user[j++] = *p;
-        }
-        pos += (size_t)snprintf(
-            resp + pos, sizeof(resp) - pos,
-            "%s{\"rank\":%d,\"user_id\":%d,\"username\":\"%s\",\"kills\":%d,\"deaths\":%d,\"best_score\":%d}",
-            (i > 0) ? "," : "",
-            entries[i].rank, entries[i].user_id, safe_user,
-            entries[i].kills, entries[i].deaths, entries[i].best_score
-        );
+    game_hof_entry_t wire_entries[GAME_PROTO_MAX_HOF];
+    uint16_t wire_count = (count < (int)GAME_PROTO_MAX_HOF) ? (uint16_t)count : (uint16_t)GAME_PROTO_MAX_HOF;
+    for (uint16_t i = 0; i < wire_count; i++) {
+        wire_entries[i].rank = db_entries[i].rank;
+        wire_entries[i].user_id = db_entries[i].user_id;
+        wire_entries[i].kills = db_entries[i].kills;
+        wire_entries[i].deaths = db_entries[i].deaths;
+        wire_entries[i].best_score = db_entries[i].best_score;
+        snprintf(wire_entries[i].username, sizeof(wire_entries[i].username), "%s", db_entries[i].username);
     }
-    snprintf(resp + pos, sizeof(resp) - pos, "]}");
-    send_json_frame(c, resp);
+
+    uint8_t pkt[GAME_PROTO_MAX_FRAME + 16u];
+    int n = game_proto_encode_hof_resp(pkt, sizeof(pkt), GAME_HOF_OK, wire_entries, wire_count);
+    if (n > 0) {
+        queue_send(c, pkt, (size_t)n);
+        flush_client_send(c);
+    }
 }
 
-static void enter_game_state(sqlite3 *db, game_world_t *world, client_slot_t *c) {
-    c->state = SRV_STATE_GAME;
-    if (c->user_id > 0) {
-        load_user_stats_counts(db, c);
-        game_world_add_or_respawn_ship(
-            world, c->user_id, &c->cfg, c->kills, c->deaths, 0, 0
-        );
-    }
-    queue_send(c, "STATE:GAME\n", 11);
-    flush_client_send(c);
-}
-
-static void leave_game_state(sqlite3 *db, game_world_t *world, client_slot_t *c, int count_as_death) {
-    if (c->user_id > 0) {
-        game_world_remove_ship(world, c->user_id, count_as_death);
-        if (count_as_death) {
-            apply_combat_delta_db(db, c->user_id, 0, 1);
-        }
-    }
-    c->state = SRV_STATE_LOBBY;
-}
-
-static int process_client_buffer(sqlite3 *db, game_world_t *world, client_slot_t *c) {
-    while (c->recv_len > 0) {
-        /* binary tram ssb1 */
-        if (c->recv_len >= 8u) {
-            game_pkt_hdr_t hdr;
-            if (game_proto_read_header(c->recv_buf, c->recv_len, &hdr) == 0 &&
-                hdr.payload_len <= GAME_PROTO_MAX_FRAME) {
-                size_t total = 8u + (size_t)hdr.payload_len;
-                if (total > RECV_BUF_CAP) return -1;
-                if (c->recv_len < total) break;
-
-                if (hdr.type == GAME_MSG_INPUT_STATE && c->state == SRV_STATE_GAME) {
-                    game_input_state_t inp;
-                    if (game_proto_decode_input(c->recv_buf + 8u, hdr.payload_len, &inp) == 0) {
-                        game_world_apply_input(world, c->user_id, &inp);
-                    }
-                }
-                memmove(c->recv_buf, c->recv_buf + total, c->recv_len - total);
-                c->recv_len -= total;
-                continue;
-            }
-        }
-
-        /* json tram (I) */
-        if (c->recv_len >= 4u) {
-            uint32_t net_len = 0;
-            memcpy(&net_len, c->recv_buf, 4u);
-            uint32_t len = ntohl(net_len);
-            if (len > 0 && len <= MAX_FRAME_BYTES && c->recv_len >= 4u + len && c->recv_buf[4] == '{') {
-                char *json = malloc((size_t)len + 1u);
-                if (!json) return -1;
-                memcpy(json, c->recv_buf + 4u, len);
-                json[len] = '\0';
-
-                char type[32] = {0};
-                json_extract_string(json, "type", type, sizeof(type));
-
-                if (c->state == SRV_STATE_LOGIN) {
-                    handle_auth_frame(db, c, json);
-                } else if (strcmp(type, "HOF_REQ") == 0) {
-                    handle_hof_frame(db, c, json);
-                } else {
-                    handle_stats_frame(db, c, json);
-                }
-                free(json);
-
-                size_t total = 4u + (size_t)len;
-                memmove(c->recv_buf, c->recv_buf + total, c->recv_len - total);
-                c->recv_len -= total;
-                continue;
-            }
-        }
-
-
-        uint8_t *nl = memchr(c->recv_buf, '\n', c->recv_len);
-        if (!nl) break;
-
-        size_t line_len = (size_t)(nl - c->recv_buf);
-        char line[256];
-        size_t copy_len = (line_len < sizeof(line) - 1u) ? line_len : (sizeof(line) - 1u);
-        memcpy(line, c->recv_buf, copy_len);
-        line[copy_len] = '\0';
-
-        memmove(c->recv_buf, nl + 1, c->recv_len - (line_len + 1u));
-        c->recv_len -= (line_len + 1u);
-
-        if (strcmp(line, "QUIT") == 0) {
+static int process_client_buffer(
+    sqlite3 *db,
+    game_world_t *world,
+    const client_slot_t *clients,
+    client_slot_t *c
+) {
+    while (c->recv_len >= GAME_PROTO_HDR_SIZE) {
+        game_pkt_hdr_t hdr;
+        if (game_proto_read_header(c->recv_buf, c->recv_len, &hdr) != 0) {
             return -1;
-        } else if (strcmp(line, "STATE:LOGIN") == 0) {
-            if (c->state == SRV_STATE_GAME) leave_game_state(db, world, c, 1);
-            c->user_id = -1;
-            c->state = SRV_STATE_LOGIN;
-        } else if (strcmp(line, "STATE:LOBBY") == 0) {
-            if (c->state == SRV_STATE_GAME) leave_game_state(db, world, c, 0);
-            else c->state = SRV_STATE_LOBBY;
-        } else if (strcmp(line, "STATE:GAME") == 0) {
-            enter_game_state(db, world, c);
         }
+        if (hdr.payload_len > GAME_PROTO_MAX_FRAME) {
+            return -1;
+        }
+
+        size_t total = GAME_PROTO_HDR_SIZE + (size_t)hdr.payload_len;
+        if (total > RECV_BUF_CAP) return -1;
+        if (c->recv_len < total) break;
+
+        const uint8_t *payload = c->recv_buf + GAME_PROTO_HDR_SIZE;
+
+        if (hdr.type == GAME_MSG_QUIT) {
+            return -1;
+        }
+
+        if (hdr.type == GAME_MSG_AUTH_REQ) {
+            handle_auth_req_bin(db, c, payload, hdr.payload_len);
+        } else if (c->user_id <= 0) {
+            /* Refus strict de tout message avant authentification */
+            return -1;
+        } else if (hdr.type == GAME_MSG_SET_STATE) {
+            game_set_state_t st;
+            if (game_proto_decode_set_state(payload, hdr.payload_len, &st) != 0) return -1;
+            if (st.state == GAME_STATE_LOGIN) {
+                if (c->state == SRV_STATE_GAME) leave_game_state(db, world, clients, c, 1);
+                c->user_id = -1;
+                c->state = SRV_STATE_LOGIN;
+                send_state_ack(c, GAME_STATE_LOGIN);
+            } else if (st.state == GAME_STATE_LOBBY) {
+                if (c->state == SRV_STATE_GAME) leave_game_state(db, world, clients, c, 1);
+                else c->state = SRV_STATE_LOBBY;
+                send_state_ack(c, GAME_STATE_LOBBY);
+            } else if (st.state == GAME_STATE_GAME) {
+                c->state = SRV_STATE_GAME;
+                load_user_stats_counts(db, c);
+                game_world_add_or_respawn_ship(
+                    world, c->user_id, &c->cfg, c->kills, c->deaths, 0, 0
+                );
+                send_state_ack(c, GAME_STATE_GAME);
+            } else {
+                return -1;
+            }
+        } else if (hdr.type == GAME_MSG_STATS_SUBMIT) {
+            handle_stats_submit_bin(db, c, payload, hdr.payload_len);
+        } else if (hdr.type == GAME_MSG_HOF_REQ) {
+            handle_hof_req_bin(db, c, payload, hdr.payload_len);
+        } else if (hdr.type == GAME_MSG_INPUT_STATE && c->state == SRV_STATE_GAME) {
+            game_input_state_t inp;
+            if (game_proto_decode_input(payload, hdr.payload_len, &inp) == 0) {
+                game_world_apply_input(world, c->user_id, &inp);
+            }
+        }
+
+        memmove(c->recv_buf, c->recv_buf + total, c->recv_len - total);
+        c->recv_len -= total;
     }
     return 0;
 }
@@ -523,7 +466,6 @@ static void broadcast_game_world(sqlite3 *db, game_world_t *world, client_slot_t
     for (uint32_t i = 0; i < world->died_count; i++) {
         const game_player_died_t *ev = &world->died_events[i];
         apply_combat_delta_db(db, ev->victim_id, 0, 1);
-
         if (ev->killer_id > 0) {
             apply_combat_delta_db(db, ev->killer_id, 1, 0);
         }
@@ -534,7 +476,7 @@ static void broadcast_game_world(sqlite3 *db, game_world_t *world, client_slot_t
             for (int k = 0; k < MAX_CLIENTS; k++) {
                 if (clients[k].active && clients[k].state == SRV_STATE_GAME) {
                     if (queue_send(&clients[k], pkt, (size_t)pkt_len) != 0) {
-                        disconnect_client(db, world, &clients[k]);
+                        disconnect_client(db, world, clients, &clients[k]);
                     }
                 }
             }
@@ -562,7 +504,7 @@ static void broadcast_game_world(sqlite3 *db, game_world_t *world, client_slot_t
     for (int k = 0; k < MAX_CLIENTS; k++) {
         if (clients[k].active && clients[k].state == SRV_STATE_GAME) {
             if (queue_send(&clients[k], snap_buf, (size_t)snap_len) != 0) {
-                disconnect_client(db, world, &clients[k]);
+                disconnect_client(db, world, clients, &clients[k]);
             }
         }
     }
@@ -605,7 +547,7 @@ int main(void) {
     uint64_t last_tick = now_us();
     uint64_t last_snap = last_tick;
 
-    printf("Serveur en ecoute sur %s:%d (DB: %s)\n", SERVER_HOST, SERVER_PORT, DB_PATH);
+    printf("Serveur SSB1 en ecoute sur %s:%d (DB: %s)\n", SERVER_HOST, SERVER_PORT, DB_PATH);
     fflush(stdout);
 
     while (g_running) {
@@ -622,9 +564,7 @@ int main(void) {
         for (int i = 0; i < MAX_CLIENTS; i++) {
             if (clients[i].active && clients[i].fd >= 0 && clients[i].fd < FD_SETSIZE) {
                 FD_SET(clients[i].fd, &readfds);
-                if (clients[i].send_len > 0) {
-                    FD_SET(clients[i].fd, &writefds);
-                }
+                if (clients[i].send_len > 0) FD_SET(clients[i].fd, &writefds);
                 if (clients[i].fd > max_fd) max_fd = clients[i].fd;
             }
         }
@@ -665,20 +605,19 @@ int main(void) {
 
             if (FD_ISSET(c->fd, &readfds)) {
                 if (c->recv_len >= RECV_BUF_CAP) {
-                    disconnect_client(db, &world, c);
+                    disconnect_client(db, &world, clients, c);
                     continue;
                 }
                 ssize_t r = recv(c->fd, c->recv_buf + c->recv_len, RECV_BUF_CAP - c->recv_len, 0);
                 if (r <= 0) {
-                    if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
-                    } else {
-                        disconnect_client(db, &world, c);
+                    if (!(r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))) {
+                        disconnect_client(db, &world, clients, c);
                         continue;
                     }
                 } else {
                     c->recv_len += (size_t)r;
-                    if (process_client_buffer(db, &world, c) != 0) {
-                        disconnect_client(db, &world, c);
+                    if (process_client_buffer(db, &world, clients, c) != 0) {
+                        disconnect_client(db, &world, clients, c);
                         continue;
                     }
                 }
@@ -686,7 +625,7 @@ int main(void) {
 
             if (c->active && FD_ISSET(c->fd, &writefds)) {
                 if (flush_client_send(c) != 0) {
-                    disconnect_client(db, &world, c);
+                    disconnect_client(db, &world, clients, c);
                 }
             }
         }
@@ -698,16 +637,14 @@ int main(void) {
             last_tick += tick_us;
             catchup++;
         }
-        if (t - last_tick >= tick_us) {
-            last_tick = t;
-        }
+        if (t - last_tick >= tick_us) last_tick = t;
 
         if (t - last_snap >= snap_us) {
             broadcast_game_world(db, &world, clients);
             for (int i = 0; i < MAX_CLIENTS; i++) {
                 if (clients[i].active && clients[i].send_len > 0) {
                     if (flush_client_send(&clients[i]) != 0) {
-                        disconnect_client(db, &world, &clients[i]);
+                        disconnect_client(db, &world, clients, &clients[i]);
                     }
                 }
             }
@@ -716,7 +653,7 @@ int main(void) {
     }
 
     for (int i = 0; i < MAX_CLIENTS; i++) {
-        if (clients[i].active) disconnect_client(db, &world, &clients[i]);
+        if (clients[i].active) disconnect_client(db, &world, clients, &clients[i]);
     }
     if (listen_fd >= 0) close(listen_fd);
     sqlite3_close(db);

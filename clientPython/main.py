@@ -2,10 +2,18 @@ from enum import Enum
 from pathlib import Path
 import socket
 import pygame
+from network.game_protocol import (
+    STATE_GAME,
+    STATE_LOBBY,
+    STATE_LOGIN,
+)
 from network.protocol import (
     authenticate_on_socket,
     fetch_hall_of_fame_on_socket,
+    send_quit,
+    send_set_state,
     submit_stats_on_socket,
+    wait_state_ack,
 )
 from states.login import LoginScreen
 from states.lobby import LobbyScreen
@@ -31,6 +39,12 @@ class GameState(Enum):
     HALL_OF_FAME = "HALL_OF_FAME"
     GAME = "GAME"
 
+
+STATE_TO_WIRE = {
+    GameState.LOGIN: STATE_LOGIN,
+    GameState.LOBBY: STATE_LOBBY,
+    GameState.GAME: STATE_GAME,
+}
 
 AUTH_ERROR_LABELS = {
     "AUTH_ERR_INVALID_CREDENTIALS": "Mot de passe ou pseudo incorrect.",
@@ -63,6 +77,7 @@ def _sync_player_names(game_screen, player_names):
 
 def _load_hall_of_fame(
     client_socket,
+    recv_buf,
     hof_screen,
     limit=10,
     current_user_id=None,
@@ -74,7 +89,7 @@ def _load_hall_of_fame(
         hof_screen.set_status("Connexion serveur indisponible.", is_error=True)
         return False
     try:
-        resp = fetch_hall_of_fame_on_socket(client_socket, limit=limit)
+        resp = fetch_hall_of_fame_on_socket(client_socket, recv_buf, limit=limit)
         if resp.get("status") == "HOF_OK":
             entries = resp.get("entries", [])
             hof_screen.set_entries(entries)
@@ -99,7 +114,7 @@ def _load_hall_of_fame(
             return True
         hof_screen.set_status(resp.get("status", "Erreur Hall of Fame"), is_error=True)
         return False
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, ConnectionError) as exc:
         hof_screen.set_status(f"Erreur reseau : {exc}", is_error=True)
         return False
 
@@ -111,28 +126,6 @@ def _set_socket_blocking(sock, blocking: bool, timeout: float = 5.0):
         sock.setblocking(blocking)
         if blocking:
             sock.settimeout(timeout)
-    except OSError:
-        pass
-
-
-def _drain_state_game_ack(sock, buf: bytearray):
-    """Reads only 'STATE:GAME' if present, whilst retaining any subsequent binary bytes."""
-    if sock is None:
-        return
-    sock.settimeout(0.5)
-    marker = b"STATE:GAME\n"
-    try:
-        while len(buf) < len(marker):
-            chunk = sock.recv(512)
-            if not chunk:
-                break
-            buf.extend(chunk)
-            if marker in buf:
-                idx = buf.index(marker)
-                del buf[: idx + len(marker)]
-                break
-    except TimeoutError:
-        pass
     except OSError:
         pass
 
@@ -174,6 +167,7 @@ def main():
     user_id = None
     server_msg = ""
     player_names = {}
+    recv_buf = bytearray()
 
     client_socket = _connect_client()
     if client_socket is None:
@@ -192,7 +186,7 @@ def main():
                     if client_socket is not None:
                         try:
                             _set_socket_blocking(client_socket, True, 1.0)
-                            client_socket.sendall(b"QUIT\n")
+                            send_quit(client_socket)
                         except OSError:
                             pass
 
@@ -202,6 +196,7 @@ def main():
                         username, password = submitted
                         if client_socket is None:
                             client_socket = _connect_client()
+                            recv_buf.clear()
 
                         if client_socket is None:
                             server_msg = f"Connexion impossible au serveur ({HOST}:{PORT})."
@@ -210,7 +205,7 @@ def main():
 
                         try:
                             _set_socket_blocking(client_socket, True, 5.0)
-                            resp = authenticate_on_socket(client_socket, username, password)
+                            resp = authenticate_on_socket(client_socket, username, password, recv_buf)
                             status = resp.get("status", "")
 
                             if status in ("AUTH_OK_LOGIN", "AUTH_OK_CREATED"):
@@ -223,6 +218,10 @@ def main():
                                 lobby_screen.reset()
                                 hof_screen.reset()
                                 lobby_screen.set_username(username)
+                                lobby_screen.set_record(
+                                    resp.get("kills", 0),
+                                    resp.get("deaths", 0),
+                                )
 
                                 config = resp.get("config")
                                 if isinstance(config, dict):
@@ -239,16 +238,8 @@ def main():
                                 server_msg = f"Connecte (#{user_id}) - {status}"
 
                                 state = GameState.LOBBY
-                                client_socket.sendall(f"STATE:{state.value}\n".encode("utf-8"))
-                                client_socket.settimeout(0.5)
-                                try:
-                                    lobby_reply = client_socket.recv(512).decode("utf-8").strip()
-                                    if lobby_reply:
-                                        server_msg = lobby_reply
-                                except TimeoutError:
-                                    pass
-                                finally:
-                                    client_socket.settimeout(5.0)
+                                send_set_state(client_socket, STATE_TO_WIRE[state])
+                                wait_state_ack(client_socket, recv_buf, STATE_LOBBY)
                             else:
                                 server_msg = AUTH_ERROR_LABELS.get(
                                     status,
@@ -256,12 +247,13 @@ def main():
                                 )
                                 login_screen.set_status(server_msg, is_error=True)
                                 print(server_msg)
-                        except (OSError, ValueError) as exc:
+                        except (OSError, ValueError, ConnectionError) as exc:
                             server_msg = f"Erreur reseau : {exc}"
                             login_screen.set_status(server_msg, is_error=True)
                             print(server_msg)
                             client_socket.close()
                             client_socket = None
+                            recv_buf.clear()
 
                 elif state == GameState.LOBBY:
                     action = lobby_screen.handle_event(event)
@@ -270,18 +262,19 @@ def main():
                         if client_socket is not None:
                             try:
                                 _set_socket_blocking(client_socket, True, 5.0)
-                                reply = submit_stats_on_socket(client_socket, user_id, stats_payload)
+                                reply = submit_stats_on_socket(client_socket, user_id, stats_payload, recv_buf)
                                 if reply.get("status") == "STATS_OK":
                                     lobby_screen.set_stats(stats_payload, skin_index=stats_payload["skin_index"])
                                     lobby_screen.set_status("Configuration enregistree.", is_error=False)
                                 else:
                                     lobby_screen.set_status(reply.get("status", "Erreur stats"), is_error=True)
-                            except (OSError, ValueError) as exc:
+                            except (OSError, ValueError, ConnectionError) as exc:
                                 lobby_screen.set_status(f"Erreur reseau : {exc}", is_error=True)
                     elif action == "HALL_OF_FAME":
                         _set_socket_blocking(client_socket, True, 5.0)
                         _load_hall_of_fame(
                             client_socket,
+                            recv_buf,
                             hof_screen,
                             limit=10,
                             current_user_id=user_id,
@@ -302,20 +295,22 @@ def main():
                         if client_socket is not None:
                             try:
                                 _set_socket_blocking(client_socket, True, 2.0)
-                                client_socket.sendall(b"STATE:LOGIN\n")
-                            except OSError:
+                                send_set_state(client_socket, STATE_LOGIN)
+                                wait_state_ack(client_socket, recv_buf, STATE_LOGIN)
+                            except (OSError, ValueError, ConnectionError):
                                 pass
                     elif action == "START_GAME":
                         game_screen.reset_match(user_id)
+                        game_screen.recv_buf = recv_buf
                         _sync_player_names(game_screen, player_names)
                         state = GameState.GAME
                         if client_socket is not None:
                             try:
                                 _set_socket_blocking(client_socket, True, 5.0)
-                                client_socket.sendall(b"STATE:GAME\n")
-                                _drain_state_game_ack(client_socket, game_screen.recv_buf)
+                                send_set_state(client_socket, STATE_GAME)
+                                wait_state_ack(client_socket, recv_buf, STATE_GAME)
                                 client_socket.setblocking(False)
-                            except OSError as exc:
+                            except (OSError, ValueError, ConnectionError) as exc:
                                 server_msg = f"Erreur reseau : {exc}"
                                 game_screen.status_message = server_msg
                                 print(server_msg)
@@ -327,6 +322,7 @@ def main():
                             _set_socket_blocking(client_socket, True, 5.0)
                         _load_hall_of_fame(
                             client_socket,
+                            recv_buf,
                             hof_screen,
                             limit=10,
                             current_user_id=user_id,
@@ -341,11 +337,12 @@ def main():
                     game_action = game_screen.handle_event(event)
                     if game_action == "LEAVE_GAME":
                         game_screen._flush_send_buf(client_socket)
-                        _set_socket_blocking(client_socket, True, 2.0)
+                        _set_socket_blocking(client_socket, True, 5.0)
                         if client_socket is not None:
                             try:
-                                client_socket.sendall(b"STATE:LOBBY\n")
-                            except OSError:
+                                send_set_state(client_socket, STATE_LOBBY)
+                                wait_state_ack(client_socket, recv_buf, STATE_LOBBY)
+                            except (OSError, ValueError, ConnectionError):
                                 pass
                         state = GameState.LOBBY
 
@@ -368,12 +365,14 @@ def main():
                         _set_socket_blocking(client_socket, True, 5.0)
                         if client_socket is not None:
                             try:
-                                client_socket.sendall(b"STATE:LOBBY\n")
-                            except OSError:
+                                send_set_state(client_socket, STATE_LOBBY)
+                                wait_state_ack(client_socket, recv_buf, STATE_LOBBY)
+                            except (OSError, ValueError, ConnectionError):
                                 pass
                     if game_action == "PLAYER_DIED":
                         _load_hall_of_fame(
                             client_socket,
+                            recv_buf,
                             hof_screen,
                             limit=10,
                             current_user_id=user_id,
@@ -400,6 +399,7 @@ def main():
                             except OSError:
                                 pass
                             client_socket = None
+                            recv_buf.clear()
                     state = GameState.LOBBY
 
             screen.fill((0, 0, 0))

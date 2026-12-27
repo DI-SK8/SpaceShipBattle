@@ -1,64 +1,81 @@
-import json
 import socket
-import struct
 
-MAX_FRAME_BYTES = 65536
-
-
-def send_frame(sock: socket.socket, payload: dict) -> None:
-    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    if len(data) > MAX_FRAME_BYTES:
-        raise ValueError(f"Trame trop grande : {len(data)} octets")
-    sock.sendall(struct.pack("!I", len(data)) + data)
-
-
-def recv_exact(sock: socket.socket, n: int) -> bytes:
-    buf = bytearray()
-    while len(buf) < n:
-        chunk = sock.recv(n - len(buf))
-        if not chunk:
-            raise ConnectionError("Connexion fermee par le serveur")
-        buf.extend(chunk)
-    return bytes(buf)
+from network.game_protocol import (
+    MSG_AUTH_RESP,
+    MSG_HOF_RESP,
+    MSG_SET_STATE,
+    MSG_STATS_RESP,
+    STATE_GAME,
+    STATE_LOBBY,
+    STATE_LOGIN,
+    pack_auth_req,
+    pack_hof_req,
+    pack_quit,
+    pack_set_state,
+    pack_stats_submit,
+    recv_ssb1_frame,
+)
 
 
-def recv_frame(sock: socket.socket) -> dict:
-    (length,) = struct.unpack("!I", recv_exact(sock, 4))
-    if length <= 0 or length > MAX_FRAME_BYTES:
-        raise ValueError(f"Taille de trame invalide : {length}")
-    data = recv_exact(sock, length)
-    return json.loads(data.decode("utf-8"))
+def send_set_state(sock: socket.socket, state: int) -> None:
+    sock.sendall(pack_set_state(state))
 
 
-def authenticate_on_socket(sock: socket.socket, username: str, password: str) -> dict:
-    send_frame(sock, {
-        "type": "AUTH_REQ",
-        "username": username,
-        "password": password,
-    })
-    return recv_frame(sock)
+def send_quit(sock: socket.socket) -> None:
+    sock.sendall(pack_quit())
 
 
-def submit_stats_on_socket(sock: socket.socket, user_id: int, stats: dict) -> dict:
-    send_frame(sock, {
-        "type": "STATS_SUBMIT",
-        "user_id": user_id,
-        "propulsion": stats["propulsion"],
-        "inertia_control": stats["inertia_control"],
-        "torpedo_speed": stats["torpedo_speed"],
-        "torpedo_range": stats["torpedo_range"],
-        "fire_rate": stats["fire_rate"],
-        "torpedo_power": stats["torpedo_power"],
-        "shield_power": stats["shield_power"],
-        "shield_recharge": stats["shield_recharge"],
-        "skin_index": stats["skin_index"],
-    })
-    return recv_frame(sock)
+def authenticate_on_socket(
+    sock: socket.socket,
+    username: str,
+    password: str,
+    recv_buf: bytearray,
+) -> dict:
+    sock.sendall(pack_auth_req(username, password))
+    _, data = recv_ssb1_frame(sock, recv_buf, expected_type=MSG_AUTH_RESP)
+    return data
 
 
-def fetch_hall_of_fame_on_socket(sock: socket.socket, limit: int = 10) -> dict:
-    send_frame(sock, {
-        "type": "HOF_REQ",
-        "limit": limit,
-    })
-    return recv_frame(sock)
+def submit_stats_on_socket(
+    sock: socket.socket,
+    user_id: int,
+    stats: dict,
+    recv_buf: bytearray,
+) -> dict:
+    sock.sendall(pack_stats_submit(user_id, stats))
+    _, data = recv_ssb1_frame(sock, recv_buf, expected_type=MSG_STATS_RESP)
+    return data
+
+
+def fetch_hall_of_fame_on_socket(
+    sock: socket.socket,
+    recv_buf: bytearray,
+    limit: int = 10,
+) -> dict:
+    sock.sendall(pack_hof_req(limit=limit))
+    _, data = recv_ssb1_frame(sock, recv_buf, expected_type=MSG_HOF_RESP)
+    return data
+
+
+def wait_state_ack(
+    sock: socket.socket,
+    recv_buf: bytearray,
+    expected_state: int,
+) -> None:
+    while True:
+        _, data = recv_ssb1_frame(sock, recv_buf, expected_type=MSG_SET_STATE)
+        if data.get("state") == expected_state:
+            return
+
+
+__all__ = [
+    "STATE_LOGIN",
+    "STATE_LOBBY",
+    "STATE_GAME",
+    "send_set_state",
+    "send_quit",
+    "authenticate_on_socket",
+    "submit_stats_on_socket",
+    "fetch_hall_of_fame_on_socket",
+    "wait_state_ack",
+]
