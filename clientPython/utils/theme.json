@@ -1,0 +1,86 @@
+{
+  "defaults": {
+    "colours": {
+      "normal_text": "#FFFFFF"
+    }
+  },
+  "button": {
+    "colours": {
+      "normal_bg": "#241C42",
+      "hovered_bg": "#3A2C6A",
+      "active_bg": "#9669F5",
+      "normal_border": "#9669F5",
+      "hovered_border": "#FFFFFF",
+      "active_border": "#FFFFFF",
+      "normal_text": "#FAFAFF",
+      "hovered_text": "#FFFFFF",
+      "active_text": "#10101C"
+    },
+    "font": {
+      "name": "iceland",
+      "size": "22"
+    },
+    "misc": {
+      "shape": "rounded_rectangle",
+      "shape_corner_radius": "8",
+      "border_width": "2"
+    }
+  },
+  "text_entry_line": {
+    "colours": {
+      "dark_bg": "#1E2638",
+      "normal_border": "#505F78",
+      "focused_border": "#BE46FF",
+      "normal_text": "#FFFFFF"
+    },
+    "font": {
+      "name": "iceland",
+      "size": "22"
+    },
+    "misc": {
+      "shape": "rounded_rectangle",
+      "shape_corner_radius": "10",
+      "border_width": "2",
+      "padding": "12,6"
+    }
+  },
+  "#submit_button": {
+    "colours": {
+      "normal_bg": "#203E66",
+      "hovered_bg": "#2C558C",
+      "active_bg": "#6EC3FF",
+      "normal_border": "#6EC3FF",
+      "hovered_border": "#FFFFFF",
+      "active_border": "#FFFFFF",
+      "normal_text": "#FAFAFF",
+      "hovered_text": "#FFFFFF",
+      "active_text": "#10101C"
+    }
+  },
+  "#start_button": {
+    "colours": {
+      "normal_bg": "#7D41EB",
+      "hovered_bg": "#955CFF",
+      "active_bg": "#D7AFFF",
+      "normal_border": "#D7AFFF",
+      "hovered_border": "#FFFFFF",
+      "active_border": "#FFFFFF",
+      "normal_text": "#FAFAFF",
+      "hovered_text": "#FFFFFF",
+      "active_text": "#10101C"
+    }
+  },
+  "#quit_button": {
+    "colours": {
+      "normal_bg": "#5F2234",
+      "hovered_bg": "#83304A",
+      "active_bg": "#F57391",
+      "normal_border": "#F57391",
+      "hovered_border": "#FFFFFF",
+      "active_border": "#FFFFFF",
+      "normal_text": "#FAFAFF",
+      "hovered_text": "#FFFFFF",
+      "active_text": "#10101C"
+    }
+  }
+}

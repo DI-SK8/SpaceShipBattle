@@ -1,4 +1,7 @@
 import pygame
+import pygame_gui
+
+from utils.ui import make_manager
 
 
 class HallOfFameScreen:
@@ -15,8 +18,16 @@ class HallOfFameScreen:
         self.entries = []
         self.status_message = ""
         self.status_is_error = False
-        self.refresh_rect = pygame.Rect(0, 0, 190, 48)
-        self.back_rect = pygame.Rect(0, 0, 210, 48)
+
+        self.manager = make_manager((1100, 700))
+        self.refresh_button = pygame_gui.elements.UIButton(
+            pygame.Rect(0, 0, 190, 48), "Actualiser",
+            manager=self.manager, object_id="#submit_button",
+        )
+        self.back_button = pygame_gui.elements.UIButton(
+            pygame.Rect(0, 0, 210, 48), "Retour lobby",
+            manager=self.manager, object_id="#start_button",
+        )
 
     def reset(self):
         self.entries = []
@@ -34,43 +45,29 @@ class HallOfFameScreen:
 
     def _layout(self, width, height):
         self._last_size = (width, height)
+        self.manager.set_window_resolution((width, height))
         cx = width // 2
-        btn_y = height - 92
-        self.refresh_rect = pygame.Rect(cx - 210, btn_y, 190, 48)
-        self.back_rect = pygame.Rect(cx + 20, btn_y, 210, 48)
+        self.refresh_button.set_position((cx - 210, height - 92))
+        self.back_button.set_position((cx + 20, height - 92))
 
     def handle_event(self, event):
-        if event.type == pygame.VIDEORESIZE:
-            self._layout(event.w, event.h)
-            return None
-
-        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            surface = pygame.display.get_surface()
-            if surface is not None:
-                w, h = surface.get_size()
-                if (w, h) != self._last_size:
-                    self._layout(w, h)
-            if self.refresh_rect.collidepoint(event.pos):
+        self.manager.process_events(event)
+        if event.type == pygame_gui.UI_BUTTON_PRESSED:
+            if event.ui_element == self.refresh_button:
                 return "REFRESH_HOF"
-            if self.back_rect.collidepoint(event.pos):
+            if event.ui_element == self.back_button:
                 return "BACK_LOBBY"
-
         elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
             return "BACK_LOBBY"
-
         return None
 
     def update(self, dt):
-        pass
+        self.manager.update(dt)
 
     @staticmethod
     def _format_record(entry):
-        if "kd_ratio" in entry and entry["kd_ratio"] is not None:
-            try:
-                return f"{float(entry['kd_ratio']):.2f}"
-            except (TypeError, ValueError):
-                pass
-        return str(entry.get("best_score", 0))
+        # Le serveur envoie le ratio kills/morts multiplie par 100
+        return f"{entry.get('best_score', 0) / 100:.2f}"
 
     def draw(self, surface, fallback_font=None):
         w, h = surface.get_size()
@@ -150,11 +147,4 @@ class HallOfFameScreen:
                 surface.blit(ui_font.render(str(deaths), True, (255, 125, 140)), (cols[3][1], y))
                 surface.blit(ui_font.render(self._format_record(entry), True, color), (cols[4][1], y))
 
-        for rect, label, fill, border in (
-            (self.refresh_rect, "Actualiser", (32, 62, 102), (110, 195, 255)),
-            (self.back_rect, "Retour lobby", (125, 65, 235), (215, 175, 255)),
-        ):
-            pygame.draw.rect(surface, fill, rect, border_radius=8)
-            pygame.draw.rect(surface, border, rect, width=2, border_radius=8)
-            lbl = ui_font.render(label, True, (250, 250, 255))
-            surface.blit(lbl, lbl.get_rect(center=rect.center))
+        self.manager.draw_ui(surface)

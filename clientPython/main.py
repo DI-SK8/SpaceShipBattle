@@ -258,7 +258,15 @@ def main():
 
                 elif state == GameState.LOBBY:
                     action = lobby_screen.handle_event(event)
-                    if isinstance(action, tuple) and action[0] == "SUBMIT_STATS":
+                    if action == "QUIT":
+                        running = False
+                        if client_socket is not None:
+                            try:
+                                _set_socket_blocking(client_socket, True, 1.0)
+                                send_quit(client_socket)
+                            except OSError:
+                                pass
+                    elif isinstance(action, tuple) and action[0] == "SUBMIT_STATS":
                         _, stats_payload = action
                         if client_socket is not None:
                             try:
