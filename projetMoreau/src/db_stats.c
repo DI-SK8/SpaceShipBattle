@@ -89,6 +89,55 @@ int db_stats_save(sqlite3 *db, int user_id, const ship_config_t *cfg) {
     sqlite3_finalize(stmt);
     return rc;
 }
+int db_stats_load_counts(sqlite3 *db, int user_id, int *out_kills, int *out_deaths) {
+    if (out_kills)  *out_kills = 0;
+    if (out_deaths) *out_deaths = 0;
+    if (!db || user_id <= 0) return -1;
+
+    const char *sql =
+        "SELECT COALESCE(kills, 0), COALESCE(deaths, 0)"
+        " FROM player_stats WHERE user_id = ?1 LIMIT 1;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, user_id);
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        if (out_kills)  *out_kills  = sqlite3_column_int(stmt, 0);
+        if (out_deaths) *out_deaths = sqlite3_column_int(stmt, 1);
+    }
+    sqlite3_finalize(stmt);
+    return 0;
+}
+
+int db_stats_apply_combat_delta(sqlite3 *db, int user_id, int kills_delta, int deaths_delta) {
+    if (!db || user_id <= 0) return -1;
+    if (kills_delta == 0 && deaths_delta == 0) return 0;
+
+    const char *sql =
+        "INSERT INTO player_stats (user_id, kills, deaths, games_played, updated_at)"
+        " VALUES (?1, ?2, ?3, 0, CURRENT_TIMESTAMP)"
+        " ON CONFLICT(user_id) DO UPDATE SET"
+        "   kills = kills + excluded.kills,"
+        "   deaths = deaths + excluded.deaths,"
+        "   updated_at = CURRENT_TIMESTAMP;";
+
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        fprintf(stderr, "db_stats_apply_combat_delta prepare: %s\n", sqlite3_errmsg(db));
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, user_id);
+    sqlite3_bind_int(stmt, 2, kills_delta);
+    sqlite3_bind_int(stmt, 3, deaths_delta);
+
+    int rc = (sqlite3_step(stmt) == SQLITE_DONE) ? 0 : -1;
+    if (rc != 0) {
+        fprintf(stderr, "db_stats_apply_combat_delta step: %s\n", sqlite3_errmsg(db));
+    }
+    sqlite3_finalize(stmt);
+    return rc;
+}
 
 int db_stats_load(sqlite3 *db, int user_id, ship_config_t *out_cfg) {
     if (!db || !out_cfg || user_id <= 0) {

@@ -37,7 +37,8 @@ typedef enum {
     GAME_AUTH_OK_CREATED           = 1,
     GAME_AUTH_ERR_INVALID_CREDS    = 2,
     GAME_AUTH_ERR_BAD_INPUT        = 3,
-    GAME_AUTH_ERR_DB               = 4
+    GAME_AUTH_ERR_DB               = 4,
+    GAME_AUTH_ERR_ALREADY_LOGGED_IN = 5
 } game_auth_status_t;
 
 typedef enum {

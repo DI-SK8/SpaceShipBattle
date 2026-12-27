@@ -15,6 +15,8 @@ MSG_STATS_RESP = 21
 MSG_HOF_REQ = 30
 MSG_HOF_RESP = 31
 
+MAX_FRAME_BYTES = 65536
+
 STATE_LOGIN = 0
 STATE_LOBBY = 1
 STATE_GAME = 2
@@ -25,6 +27,7 @@ AUTH_STATUS_NAMES = {
     2: "AUTH_ERR_INVALID_CREDENTIALS",
     3: "AUTH_ERR_BAD_INPUT",
     4: "AUTH_ERR_DB",
+    5: "AUTH_ERR_ALREADY_LOGGED_IN",
 }
 
 STATS_STATUS_NAMES = {
@@ -39,7 +42,7 @@ HOF_STATUS_NAMES = {
 }
 
 HDR_STRUCT = struct.Struct("!IHH")
-HDR_SIZE = HDR_STRUCT.size  # 8 octets
+HDR_SIZE = HDR_STRUCT.size
 
 INPUT_STRUCT = struct.Struct("!IBBHff")
 SNAP_HDR_STRUCT = struct.Struct("!IHH")
@@ -113,6 +116,9 @@ def unpack_game_frame(buf: bytearray):
     magic, msg_type, payload_len = HDR_STRUCT.unpack_from(buf, 0)
     if magic != MAGIC:
         raise ValueError(f"Magic invalide : {hex(magic)}")
+
+    if payload_len > MAX_FRAME_BYTES:
+        raise ValueError(f"Payload trop grand : {payload_len}")
 
     total_len = HDR_SIZE + payload_len
     if len(buf) < total_len:

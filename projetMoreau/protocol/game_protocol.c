@@ -167,7 +167,7 @@ int game_proto_decode_auth_req(const uint8_t *src, size_t len, game_auth_req_t *
 }
 
 int game_proto_encode_auth_resp(uint8_t *dst, size_t cap, const game_auth_resp_t *msg) {
-    const size_t payload_len = 1u + 4u + 4u + 4u + 1u + 8u; /* 22 octets */
+    const size_t payload_len = 1u + 4u + 4u + 4u + 1u + 8u;
     if (!dst || !msg || cap < GAME_PROTO_HDR_SIZE + payload_len) return -1;
     if (game_proto_write_header(dst, cap, GAME_MSG_AUTH_RESP, (uint16_t)payload_len) < 0) return -1;
 

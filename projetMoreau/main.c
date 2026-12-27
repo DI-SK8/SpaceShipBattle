@@ -82,6 +82,13 @@ static uint64_t now_us(void) {
     return (uint64_t)tv.tv_sec * 1000000ULL + (uint64_t)tv.tv_usec;
 }
 
+static void secure_zero(void *ptr, size_t len) {
+    volatile unsigned char *p = (volatile unsigned char *)ptr;
+    while (len--) {
+        *p++ = 0;
+    }
+}
+
 static int set_nonblocking(int fd) {
     int flags = fcntl(fd, F_GETFL, 0);
     if (flags < 0) return -1;
@@ -176,57 +183,20 @@ static void set_tcp_nodelay(int fd) {
     }
 }
 
-static void load_user_stats_counts(sqlite3 *db, client_slot_t *c) {
-    c->kills = 0;
-    c->deaths = 0;
-
-    const char *sql =
-        "SELECT COALESCE(kills, 0), COALESCE(deaths, 0)"
-        " FROM player_stats WHERE user_id = ?1 LIMIT 1;";
-    sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
-        sqlite3_bind_int(stmt, 1, c->user_id);
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            c->kills  = sqlite3_column_int(stmt, 0);
-            c->deaths = sqlite3_column_int(stmt, 1);
-        }
-        sqlite3_finalize(stmt);
-    }
-}
-
-static void apply_combat_delta_db(sqlite3 *db, int user_id, int kills_delta, int deaths_delta) {
-    if (!db || user_id <= 0 || (kills_delta == 0 && deaths_delta == 0)) return;
-
-    const char *sql =
-        "INSERT INTO player_stats (user_id, kills, deaths, games_played, updated_at)"
-        " VALUES (?1, ?2, ?3, 0, CURRENT_TIMESTAMP)"
-        " ON CONFLICT(user_id) DO UPDATE SET"
-        "   kills = kills + excluded.kills,"
-        "   deaths = deaths + excluded.deaths,"
-        "   updated_at = CURRENT_TIMESTAMP;";
-
-    sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
-        fprintf(stderr, "apply_combat_delta_db prepare: %s\n", sqlite3_errmsg(db));
-        return;
-    }
-    sqlite3_bind_int(stmt, 1, user_id);
-    sqlite3_bind_int(stmt, 2, kills_delta);
-    sqlite3_bind_int(stmt, 3, deaths_delta);
-    if (sqlite3_step(stmt) != SQLITE_DONE) {
-        fprintf(stderr, "apply_combat_delta_db step: %s\n", sqlite3_errmsg(db));
-    }
-    sqlite3_finalize(stmt);
-}
-
-static int count_active_game_ships(const client_slot_t *clients) {
-    int count = 0;
+static int is_user_already_connected(
+    const client_slot_t *clients,
+    const client_slot_t *current,
+    int user_id
+) {
+    if (user_id <= 0) return 0;
     for (int i = 0; i < MAX_CLIENTS; i++) {
-        if (clients[i].active && clients[i].state == SRV_STATE_GAME && clients[i].user_id > 0) {
-            count++;
+        const client_slot_t *other = &clients[i];
+        if (other == current) continue;
+        if (other->active && other->user_id == user_id) {
+            return 1;
         }
     }
-    return count;
+    return 0;
 }
 
 static void leave_game_state(
@@ -234,17 +204,17 @@ static void leave_game_state(
     game_world_t *world,
     const client_slot_t *clients,
     client_slot_t *c,
-    int force_death_if_not_alone
+    int force_death
 ) {
+    (void)clients;
     server_state_t prev_state = c->state;
-    c->state = SRV_STATE_LOBBY; 
+    c->state = SRV_STATE_LOBBY;
 
     if (prev_state == SRV_STATE_GAME && c->user_id > 0) {
-        int active_count = count_active_game_ships(clients);
-        int count_as_death = (force_death_if_not_alone && active_count > 1) ? 1 : 0;
-        game_world_remove_ship(world, c->user_id, count_as_death);
-        if (count_as_death) {
-            apply_combat_delta_db(db, c->user_id, 0, 1);
+
+        game_world_remove_ship(world, c->user_id, 0);
+        if (force_death) {
+            db_stats_apply_combat_delta(db, c->user_id, 0, 1);
             c->deaths += 1;
         }
     }
@@ -270,9 +240,16 @@ static int send_state_ack(client_slot_t *c, uint8_t state) {
     return flush_client_send(c);
 }
 
-static void handle_auth_req_bin(sqlite3 *db, client_slot_t *c, const uint8_t *payload, size_t len) {
+static void handle_auth_req_bin(
+    sqlite3 *db,
+    const client_slot_t *clients,
+    client_slot_t *c,
+    const uint8_t *payload,
+    size_t len
+) {
     game_auth_req_t req;
     game_auth_resp_t resp;
+    memset(&req, 0, sizeof(req));
     memset(&resp, 0, sizeof(resp));
     resp.user_id = -1;
 
@@ -281,35 +258,44 @@ static void handle_auth_req_bin(sqlite3 *db, client_slot_t *c, const uint8_t *pa
     } else {
         int user_id = -1;
         auth_status_t st = db_auth_login_or_register(db, req.username, req.password, &user_id);
+        secure_zero(req.password, sizeof(req.password));
+
         resp.status = auth_status_to_wire(st);
         resp.user_id = user_id;
 
-        if (st == AUTH_OK_LOGIN || st == AUTH_OK_CREATED) {
-            c->user_id = user_id;
-            c->state = SRV_STATE_LOBBY;
-            load_user_stats_counts(db, c);
+        if ((st == AUTH_OK_LOGIN || st == AUTH_OK_CREATED) && user_id > 0) {
+            if (is_user_already_connected(clients, c, user_id)) {
+                resp.status = GAME_AUTH_ERR_ALREADY_LOGGED_IN;
+                resp.user_id = -1;
+            } else {
+                c->user_id = user_id;
+                c->state = SRV_STATE_LOBBY;
+                db_stats_load_counts(db, c->user_id, &c->kills, &c->deaths);
 
-            ship_config_t cfg = {
-                .propulsion = 3, .inertia_control = 3, .torpedo_speed = 3,
-                .torpedo_range = 3, .fire_rate = 3, .torpedo_power = 3,
-                .shield_power = 3, .shield_recharge = 3, .skin_index = 0
-            };
-            if (db_stats_load(db, user_id, &cfg) == 0) {
-                c->cfg = cfg;
+                ship_config_t cfg = {
+                    .propulsion = 3, .inertia_control = 3, .torpedo_speed = 3,
+                    .torpedo_range = 3, .fire_rate = 3, .torpedo_power = 3,
+                    .shield_power = 3, .shield_recharge = 3, .skin_index = 0
+                };
+                if (db_stats_load(db, user_id, &cfg) == 0) {
+                    c->cfg = cfg;
+                }
+                resp.kills = c->kills;
+                resp.deaths = c->deaths;
+                resp.skin_index = (uint8_t)c->cfg.skin_index;
+                resp.stats[0] = (uint8_t)c->cfg.propulsion;
+                resp.stats[1] = (uint8_t)c->cfg.inertia_control;
+                resp.stats[2] = (uint8_t)c->cfg.torpedo_speed;
+                resp.stats[3] = (uint8_t)c->cfg.torpedo_range;
+                resp.stats[4] = (uint8_t)c->cfg.fire_rate;
+                resp.stats[5] = (uint8_t)c->cfg.torpedo_power;
+                resp.stats[6] = (uint8_t)c->cfg.shield_power;
+                resp.stats[7] = (uint8_t)c->cfg.shield_recharge;
             }
-            resp.kills = c->kills;
-            resp.deaths = c->deaths;
-            resp.skin_index = (uint8_t)c->cfg.skin_index;
-            resp.stats[0] = (uint8_t)c->cfg.propulsion;
-            resp.stats[1] = (uint8_t)c->cfg.inertia_control;
-            resp.stats[2] = (uint8_t)c->cfg.torpedo_speed;
-            resp.stats[3] = (uint8_t)c->cfg.torpedo_range;
-            resp.stats[4] = (uint8_t)c->cfg.fire_rate;
-            resp.stats[5] = (uint8_t)c->cfg.torpedo_power;
-            resp.stats[6] = (uint8_t)c->cfg.shield_power;
-            resp.stats[7] = (uint8_t)c->cfg.shield_recharge;
         }
     }
+
+    secure_zero(req.password, sizeof(req.password));
 
     uint8_t pkt[64];
     int n = game_proto_encode_auth_resp(pkt, sizeof(pkt), &resp);
@@ -324,25 +310,29 @@ static void handle_stats_submit_bin(sqlite3 *db, client_slot_t *c, const uint8_t
     uint8_t status = GAME_STATS_ERR_INVALID;
 
     if (c->user_id > 0 && game_proto_decode_stats_submit(payload, len, &req) == 0) {
-        int sum = 0;
-        int ok = (req.skin_index <= 15u);
-        for (int i = 0; i < 8 && ok; i++) {
-            if (req.stats[i] < 1u || req.stats[i] > 5u) ok = 0;
-            sum += req.stats[i];
-        }
-        if (ok && sum == 24) {
-            ship_config_t cfg = {
-                .propulsion = req.stats[0], .inertia_control = req.stats[1],
-                .torpedo_speed = req.stats[2], .torpedo_range = req.stats[3],
-                .fire_rate = req.stats[4], .torpedo_power = req.stats[5],
-                .shield_power = req.stats[6], .shield_recharge = req.stats[7],
-                .skin_index = req.skin_index
-            };
-            if (db_stats_save(db, c->user_id, &cfg) == 0) {
-                c->cfg = cfg;
-                status = GAME_STATS_OK;
-            } else {
-                status = GAME_STATS_ERR_DB;
+        if (req.user_id > 0 && req.user_id != c->user_id) {
+            status = GAME_STATS_ERR_INVALID;
+        } else {
+            int sum = 0;
+            int ok = (req.skin_index <= 15u);
+            for (int i = 0; i < 8 && ok; i++) {
+                if (req.stats[i] < 1u || req.stats[i] > 5u) ok = 0;
+                sum += req.stats[i];
+            }
+            if (ok && sum == 24) {
+                ship_config_t cfg = {
+                    .propulsion = req.stats[0], .inertia_control = req.stats[1],
+                    .torpedo_speed = req.stats[2], .torpedo_range = req.stats[3],
+                    .fire_rate = req.stats[4], .torpedo_power = req.stats[5],
+                    .shield_power = req.stats[6], .shield_recharge = req.stats[7],
+                    .skin_index = req.skin_index
+                };
+                if (db_stats_save(db, c->user_id, &cfg) == 0) {
+                    c->cfg = cfg;
+                    status = GAME_STATS_OK;
+                } else {
+                    status = GAME_STATS_ERR_DB;
+                }
             }
         }
     }
@@ -356,6 +346,8 @@ static void handle_stats_submit_bin(sqlite3 *db, client_slot_t *c, const uint8_t
 }
 
 static void handle_hof_req_bin(sqlite3 *db, client_slot_t *c, const uint8_t *payload, size_t len) {
+    if (c->user_id <= 0) return;
+
     game_hof_req_t req = { .limit = 10 };
     game_proto_decode_hof_req(payload, len, &req);
 
@@ -421,7 +413,7 @@ static int process_client_buffer(
         }
 
         if (hdr.type == GAME_MSG_AUTH_REQ) {
-            handle_auth_req_bin(db, c, payload, hdr.payload_len);
+            handle_auth_req_bin(db, clients, c, payload, hdr.payload_len);
         } else if (c->user_id <= 0) {
             /* Refus strict de tout message avant authentification */
             return -1;
@@ -432,6 +424,9 @@ static int process_client_buffer(
                 if (c->state == SRV_STATE_GAME) leave_game_state(db, world, clients, c, 1);
                 c->user_id = -1;
                 c->state = SRV_STATE_LOGIN;
+                c->kills = 0;
+                c->deaths = 0;
+                memset(&c->cfg, 0, sizeof(c->cfg));
                 send_state_ack(c, GAME_STATE_LOGIN);
             } else if (st.state == GAME_STATE_LOBBY) {
                 if (c->state == SRV_STATE_GAME) leave_game_state(db, world, clients, c, 1);
@@ -439,7 +434,7 @@ static int process_client_buffer(
                 send_state_ack(c, GAME_STATE_LOBBY);
             } else if (st.state == GAME_STATE_GAME) {
                 c->state = SRV_STATE_GAME;
-                load_user_stats_counts(db, c);
+                db_stats_load_counts(db, c->user_id, &c->kills, &c->deaths);
                 game_world_add_or_respawn_ship(
                     world, c->user_id, &c->cfg, c->kills, c->deaths, 0, 0
                 );
@@ -467,16 +462,16 @@ static int process_client_buffer(
 static void broadcast_game_world(sqlite3 *db, game_world_t *world, client_slot_t *clients) {
     for (uint32_t i = 0; i < world->died_count; i++) {
         const game_player_died_t *ev = &world->died_events[i];
-        apply_combat_delta_db(db, ev->victim_id, 0, 1);
+        db_stats_apply_combat_delta(db, ev->victim_id, 0, 1);
         if (ev->killer_id > 0) {
-            apply_combat_delta_db(db, ev->killer_id, 1, 0);
+            db_stats_apply_combat_delta(db, ev->killer_id, 1, 0);
         }
 
         uint8_t pkt[32];
         int pkt_len = game_proto_encode_player_died(pkt, sizeof(pkt), ev);
         if (pkt_len > 0) {
             for (int k = 0; k < MAX_CLIENTS; k++) {
-                if (clients[k].active && clients[k].state == SRV_STATE_GAME) {
+                if (clients[k].active && clients[k].user_id > 0 && clients[k].state == SRV_STATE_GAME) {
                     if (queue_send(&clients[k], pkt, (size_t)pkt_len) != 0) {
                         disconnect_client(db, world, clients, &clients[k]);
                     }
@@ -504,7 +499,7 @@ static void broadcast_game_world(sqlite3 *db, game_world_t *world, client_slot_t
     if (snap_len <= 0) return;
 
     for (int k = 0; k < MAX_CLIENTS; k++) {
-        if (clients[k].active && clients[k].state == SRV_STATE_GAME) {
+        if (clients[k].active && clients[k].user_id > 0 && clients[k].state == SRV_STATE_GAME) {
             if (queue_send(&clients[k], snap_buf, (size_t)snap_len) != 0) {
                 disconnect_client(db, world, clients, &clients[k]);
             }

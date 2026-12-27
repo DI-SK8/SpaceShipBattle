@@ -50,6 +50,7 @@ AUTH_ERROR_LABELS = {
     "AUTH_ERR_INVALID_CREDENTIALS": "Mot de passe ou pseudo incorrect.",
     "AUTH_ERR_BAD_INPUT": "Pseudo ou mot de passe invalide.",
     "AUTH_ERR_DB": "Erreur base de donnees cote serveur.",
+    "AUTH_ERR_ALREADY_LOGGED_IN": "Ce compte est deja connecte.",
 }
 
 
@@ -342,6 +343,20 @@ def main():
                             try:
                                 send_set_state(client_socket, STATE_LOBBY)
                                 wait_state_ack(client_socket, recv_buf, STATE_LOBBY)
+                                _load_hall_of_fame(
+                                    client_socket,
+                                    recv_buf,
+                                    hof_screen,
+                                    limit=10,
+                                    current_user_id=user_id,
+                                    lobby_screen=lobby_screen,
+                                    player_names=player_names,
+                                    game_screen=game_screen,
+                                )
+                                lobby_screen.set_status(
+                                    "Partie quittee : +1 mort comptabilisee.",
+                                    is_error=True,
+                                )
                             except (OSError, ValueError, ConnectionError):
                                 pass
                         state = GameState.LOBBY
@@ -369,7 +384,22 @@ def main():
                                 wait_state_ack(client_socket, recv_buf, STATE_LOBBY)
                             except (OSError, ValueError, ConnectionError):
                                 pass
-                    if game_action == "PLAYER_DIED":
+                    if game_action == "LEAVE_GAME":
+                        _load_hall_of_fame(
+                            client_socket,
+                            recv_buf,
+                            hof_screen,
+                            limit=10,
+                            current_user_id=user_id,
+                            lobby_screen=lobby_screen,
+                            player_names=player_names,
+                            game_screen=game_screen,
+                        )
+                        lobby_screen.set_status(
+                            "Partie quittee : +1 mort comptabilisee.",
+                            is_error=True,
+                        )
+                    elif game_action == "PLAYER_DIED":
                         _load_hall_of_fame(
                             client_socket,
                             recv_buf,

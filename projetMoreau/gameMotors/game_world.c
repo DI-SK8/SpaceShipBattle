@@ -154,7 +154,7 @@ void game_world_remove_ship(game_world_t *world, int32_t user_id, int count_as_d
     game_world_ship_t *ship = find_ship_by_id(world, user_id);
     if (!ship) return;
 
-    if (count_as_death && count_active_ships(world) > 1) {
+    if (count_as_death) {
         ship->deaths += 1;
         push_died_event(world, ship, -1);
     }
